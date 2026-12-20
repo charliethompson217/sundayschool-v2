@@ -435,7 +435,17 @@ describe('weekly results', () => {
 
     const response = await getResults(true);
     const season = SeasonLeaderboardResponseSchema.parse(JSON.parse(response.body ?? ''));
+    expect(season.history.map(({ week }) => Number(week))).toEqual(fixture.weeks.map(({ week }) => week));
+    expect(
+      season.history.find(({ week }) => week === '12')?.players.find(({ playerId }) => playerId === 'p6'),
+    ).toMatchObject({ rankPoints: null, creditedRankPoints: 43 });
     for (const expected of fixture.season) {
+      const creditedPoints = season.history.reduce(
+        (total, week) =>
+          total + (week.players.find(({ playerId }) => playerId === expected.playerId)?.creditedRankPoints ?? 0),
+        0,
+      );
+      expect(creditedPoints).toBe(expected.rankPoints);
       expect(season.players.find(({ playerId }) => playerId === expected.playerId)).toMatchObject({
         rankPoints: expected.rankPoints,
         weeklyPayout: expect.closeTo(expected.weeklyPayout, 6),

@@ -25,7 +25,7 @@ export const handler = withAuth(async (event, user) => {
   const visibleWeeks = seasonWeeks
     .filter((week) => isResultsWeekAvailable(week, now))
     .sort((a, b) => Number(a.week) - Number(b.week));
-  if (visibleWeeks.length === 0) return json(200, { players: [] } satisfies SeasonLeaderboardResponse);
+  if (visibleWeeks.length === 0) return json(200, { players: [], history: [] } satisfies SeasonLeaderboardResponse);
 
   const season = await getSeasonScoringInputs(path.params.year, visibleWeeks, now);
   const { inputs: weeks, roster } = season;
@@ -83,5 +83,14 @@ export const handler = withAuth(async (event, user) => {
       totalPayout: weeklyPayout + (seasonPayout ?? 0) + (playoffPayout ?? 0),
     };
   });
-  return json(200, { players } satisfies SeasonLeaderboardResponse);
+  const history = weeks.map(({ meta }, index) => ({
+    week: meta.week,
+    players: weeklyScores[index].players.map(({ playerId, missedRank, rankPoints, missedRankCredit, fileWins }) => ({
+      playerId,
+      rankPoints: missedRank ? null : rankPoints,
+      creditedRankPoints: rankPoints + missedRankCredit,
+      fileWins,
+    })),
+  }));
+  return json(200, { players, history } satisfies SeasonLeaderboardResponse);
 });

@@ -7,6 +7,7 @@ import { weeklyResultsQuery, seasonLeaderboardQuery, playoffResultsQuery } from 
 import { SeasonLeaderboard, WeeklyLeaderboard } from '@/components/results/Leaderboards';
 import { PlayoffResults } from '@/components/results/PlayoffResults';
 import RegularSeasonWeeklyPicks from '@/components/results/RegularSeasonWeeklyPicks';
+import { ResultsGraphs } from '@/components/results/ResultsGraphs';
 import PeriodPicker from '@/components/shared/PeriodPicker';
 
 const resultTabs = [
@@ -14,6 +15,7 @@ const resultTabs = [
   { value: 'season-leaderboard', label: 'Season Leaderboard' },
   { value: 'weekly-picks', label: 'Weekly Picks' },
   { value: 'playoffs', label: 'Playoffs' },
+  { value: 'graphs', label: 'Graphs' },
 ];
 
 export default function ResultsRoute() {
@@ -21,7 +23,8 @@ export default function ResultsRoute() {
   const tab = resultTabs.find((option) => option.value === params.get('view'))?.value ?? 'weekly-leaderboard';
   const playoffTab = tab === 'playoffs';
   const seasonTab = tab === 'season-leaderboard';
-  const weeklyTab = !seasonTab && !playoffTab;
+  const graphsTab = tab === 'graphs';
+  const weeklyTab = tab === 'weekly-leaderboard' || tab === 'weekly-picks';
 
   const schedule = useQuery(publishedSchedulesQuery);
   const now = Date.now();
@@ -74,11 +77,11 @@ export default function ResultsRoute() {
   }
 
   const results = playoffTab ? playoffs : seasonTab ? season : weekly;
-  const hasPeriod = year && (playoffTab || yearWeeks.length > 0);
+  const hasPeriod = year && (playoffTab || graphsTab || yearWeeks.length > 0);
   const error =
     schedule.isError && !schedule.data
       ? 'Failed to load the schedule.'
-      : results.isError && !results.data
+      : !graphsTab && results.isError && !results.data
         ? 'Failed to load results. Try again in a moment.'
         : null;
 
@@ -114,7 +117,7 @@ export default function ResultsRoute() {
                   <Text role="alert" c="red">
                     {error}
                   </Text>
-                ) : schedule.isPending || (hasPeriod && results.isPending) ? (
+                ) : schedule.isPending || (!graphsTab && hasPeriod && results.isPending) ? (
                   <Loader aria-label="Loading results" />
                 ) : !hasPeriod ? (
                   <Text c="dimmed">
@@ -122,6 +125,8 @@ export default function ResultsRoute() {
                       ? 'No regular season results are available for this season yet.'
                       : 'No results are available yet.'}
                   </Text>
+                ) : graphsTab ? (
+                  <ResultsGraphs key={year} year={year} hasRegularWeeks={yearWeeks.length > 0} />
                 ) : !playoffTab && !results.data?.players.length ? (
                   <Text c="dimmed">No picks have been recorded for this {seasonTab ? 'season' : 'week'} yet.</Text>
                 ) : (

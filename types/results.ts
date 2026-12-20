@@ -81,6 +81,21 @@ export const SeasonLeaderboardResponseSchema = z.object({
       totalPayout: PayoutSchema,
     }),
   ),
+  history: z
+    .array(
+      z.object({
+        week: z.string(),
+        players: z.array(
+          z.object({
+            playerId: z.string(),
+            rankPoints: z.number().int().nonnegative().nullable(),
+            creditedRankPoints: z.number().int().nonnegative(),
+            fileWins: z.number().int().nonnegative(),
+          }),
+        ),
+      }),
+    )
+    .default([]),
 });
 export type SeasonLeaderboardResponse = z.infer<typeof SeasonLeaderboardResponseSchema>;
 
