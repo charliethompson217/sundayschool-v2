@@ -3,7 +3,6 @@ import { Loader, Stack, Tabs, Title } from '@mantine/core';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import Overview from '@/components/Admin/Overview';
-import Results from '@/components/Admin/Results';
 
 const UserTable = lazy(() => import('@/components/Admin/UserTable'));
 
@@ -15,7 +14,7 @@ const Settings = lazy(() => import('@/components/Admin/Settings'));
 
 const EspnGamesTable = lazy(() => import('@/components/Admin/EspnGamesTable'));
 
-const VALID_TABS = ['overview', 'users', 'schedule', 'picks', 'results', 'espn', 'settings'] as const;
+const VALID_TABS = ['overview', 'users', 'schedule', 'picks', 'espn', 'settings'] as const;
 type AdminTab = (typeof VALID_TABS)[number];
 
 function isValidTab(value: string | undefined): value is AdminTab {
@@ -52,7 +51,6 @@ export default function AdminRoute() {
           <Tabs.Tab value="users">Users</Tabs.Tab>
           <Tabs.Tab value="schedule">Schedule</Tabs.Tab>
           <Tabs.Tab value="picks">Picks</Tabs.Tab>
-          <Tabs.Tab value="results">Results</Tabs.Tab>
           <Tabs.Tab value="espn">ESPN Data</Tabs.Tab>
           <Tabs.Tab value="settings">Settings</Tabs.Tab>
         </Tabs.List>
@@ -69,9 +67,6 @@ export default function AdminRoute() {
           </Tabs.Panel>
           <Tabs.Panel value="picks" pt="md">
             {activeTab === 'picks' && <Picks />}
-          </Tabs.Panel>
-          <Tabs.Panel value="results" pt="md">
-            {activeTab === 'results' && <Results />}
           </Tabs.Panel>
           <Tabs.Panel value="espn" pt="md">
             {activeTab === 'espn' && <EspnGamesTable />}

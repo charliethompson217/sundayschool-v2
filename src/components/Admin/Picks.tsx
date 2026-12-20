@@ -2,6 +2,7 @@ import {
   Alert,
   Badge,
   Box,
+  Button,
   Divider,
   Group,
   Paper,
@@ -12,7 +13,7 @@ import {
   ThemeIcon,
   Tooltip,
 } from '@mantine/core';
-import { IconCheck, IconClock, IconCoin, IconTrophy, IconX } from '@tabler/icons-react';
+import { IconCheck, IconClock, IconCoin, IconDownload, IconTrophy, IconX } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
 import { usersQuery, adminSubmissionsQuery } from '@/app/API/adminFunctions';
@@ -23,6 +24,7 @@ import { getWeekLabel } from '@/components/shared/scheduleDisplay';
 import type { TeamID } from '@/types/teams';
 import { getTeamName } from '@/types/teams';
 
+import { buildWeeklyPicksCsv } from './picksCsv';
 import SeasonFilters from './SeasonFilters';
 import { useScheduleFilter } from './useScheduleFilter';
 
@@ -323,16 +325,17 @@ export default function Picks() {
     weeks[0]
   )?.week;
 
-  const { data: users = [] } = useQuery(usersQuery);
+  const { data: userList, isError: isUsersError } = useQuery(usersQuery);
+  const users = userList ?? [];
 
-  const { data: weekDetail } = useQuery({
+  const { data: weekDetail, isError: isWeekDetailError } = useQuery({
     ...weekDetailQuery(year, seasonType, selectedWeek ?? ''),
-    enabled: selectedWeek !== undefined && isPlayoff,
+    enabled: selectedWeek !== undefined,
   });
 
   // Build gameId → { home, away } map from the week detail's ESPN data
   const gameMap: GameMap = {};
-  if (weekDetail) {
+  if (isPlayoff && weekDetail) {
     for (const game of weekDetail.games) {
       if (game.espn?.home && game.espn?.away) {
         gameMap[game.game_id] = {
@@ -356,12 +359,38 @@ export default function Picks() {
 
   const userById = Object.fromEntries(users.map((u) => [u.id, u]));
   const players = users.filter((u) => u.isPlayer);
+  const submissionEntries = Object.entries(submissions);
   const notSubmitted = players.filter((u) => !Object.hasOwn(submissions, u.id));
 
   function getUserName(userId: string, archivedUsername?: string): string {
     const u = userById[userId];
     if (!u) return archivedUsername ?? userId;
     return `${u.firstName} ${u.lastName}`.trim() || u.username;
+  }
+
+  function exportPicks() {
+    if (!selectedWeek || !weekDetail) return;
+
+    const submittedPicks = submissionEntries.flatMap(([userId, record]) =>
+      record.kind === 'regular'
+        ? [
+            {
+              ...record.picks,
+              name: getUserName(userId, record.archived_username),
+              teamName: record.archived_username ?? userById[userId]?.username ?? userId,
+            },
+          ]
+        : [],
+    );
+    const csv = buildWeeklyPicksCsv(submittedPicks, weekDetail.games);
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `picks-${year}-week-${selectedWeek}.csv`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   return (
@@ -375,6 +404,16 @@ export default function Picks() {
             value={selectedWeek}
             onChange={(week) => setParams({ ...filter, week })}
           />
+        )}
+        {selectedWeek && !isPlayoff && (
+          <Button
+            variant="light"
+            leftSection={<IconDownload size={16} />}
+            disabled={!userList || !weekDetail || isSubmissionsError || submissionEntries.length === 0}
+            onClick={exportPicks}
+          >
+            Export CSV
+          </Button>
         )}
       </Group>
 
@@ -398,6 +437,9 @@ export default function Picks() {
           Something went wrong fetching picks. Please try again.
         </Alert>
       )}
+      {selectedWeek && !isPlayoff && ((!weekDetail && isWeekDetailError) || (!userList && isUsersError)) && (
+        <Alert color="red">Could not load the player list or week details needed for the CSV export.</Alert>
+      )}
 
       {/* Loading skeletons */}
       {selectedWeek && isLoadingSubmissions && (
@@ -411,7 +453,7 @@ export default function Picks() {
       {/* Submissions grid */}
       {selectedWeek && !isLoadingSubmissions && !isSubmissionsError && (
         <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-          {Object.entries(submissions).map(([userId, record]) => {
+          {submissionEntries.map(([userId, record]) => {
             const name = getUserName(userId, record.archived_username);
             if (record.kind === 'regular') {
               return (
@@ -446,7 +488,7 @@ export default function Picks() {
       {selectedWeek &&
         !isLoadingSubmissions &&
         !isSubmissionsError &&
-        Object.keys(submissions).length === 0 &&
+        submissionEntries.length === 0 &&
         players.length === 0 && (
           <Paper withBorder p="xl" radius="md" ta="center">
             <Text size="lg" fw={600} mb="xs">
