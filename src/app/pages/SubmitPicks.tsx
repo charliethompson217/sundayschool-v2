@@ -1,87 +1,95 @@
-import { useState } from 'react';
-
-import { Loader, SegmentedControl, Select, Stack, Text } from '@mantine/core';
+import { useEffect } from 'react';
+import { Alert, Group, Loader, SegmentedControl, Select, Stack, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 
 import PlayOffs from '@/components/submissions/PlayOffs';
 import RegularSeason from '@/components/submissions/RegularSeason';
 import { getPublishedWeekMetas } from '@/app/API/scheduleFunctions';
+import { isWeekClosed, isWeekNotYetOpen } from '@/components/submissions/weekUtils';
 import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { PickKind } from '@/types/submissions';
 
-export default function SubmitPicksRoute() {
-  const [weekSelected, setWeekSelected] = useState(false);
-  const [year, setYear] = useState<number | null>(null);
+const phases: { label: string; value: PickKind }[] = [
+  { label: 'Regular Season', value: 'regular' },
+  { label: 'Playoffs', value: 'playoff' },
+];
 
-  const {
-    data: schedules,
-    isLoading,
-    isError,
-  } = useQuery({
+export default function SubmitPicksRoute() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const selectedWeek = searchParams.get('week');
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [selectedWeek]);
+
+  const schedule = useQuery({
     queryKey: ['publishedSchedules'],
     queryFn: getPublishedWeekMetas,
     refetchInterval: 60_000,
   });
 
-  const [view, setView] = useState<PickKind | null>(null);
-  const years = [...new Set(schedules?.map((week) => Number(week.year)))].sort((a, b) => b - a);
-  const resolvedYear = year ?? years[0];
+  if (schedule.isPending) return <Loader aria-label="Loading seasons" />;
+  if (schedule.isError && !schedule.data) return <Alert color="red">Failed to load the schedule.</Alert>;
 
-  const hasPlayoffs = schedules?.some(
-    (week) => Number(week.year) === resolvedYear && week.kind === 'playoff' && getPlayoffRoundNumber(week) !== null,
+  const weeks = schedule.data.filter(
+    (week) => week.submission_closes_at && (week.kind === 'regular' || getPlayoffRoundNumber(week) !== null),
   );
-  const resolvedView: PickKind = view ?? (hasPlayoffs ? 'playoff' : 'regular');
-
-  function handleViewChange(v: string) {
-    setView(v as PickKind);
-    setWeekSelected(false);
+  const years = [...new Set(weeks.map((week) => week.year))].sort((a, b) => Number(b) - Number(a));
+  const requestedYear = searchParams.get('year');
+  const year = years.find((option) => option === requestedYear) ?? years[0];
+  if (!year) {
+    return (
+      <Stack>
+        <Title order={1}>Submit Picks</Title>
+        <Text c="dimmed">No schedule has been published yet.</Text>
+      </Stack>
+    );
   }
 
-  function handleYearChange(v: string) {
-    setYear(Number(v));
-    setView(null);
-    setWeekSelected(false);
-  }
-
-  if (isLoading) {
-    return <Loader />;
-  }
-
-  if (isError) {
-    return <Text c="red">Failed to load season info. Please try again.</Text>;
-  }
-  if (!resolvedYear) return <Text c="dimmed">No published schedule is available.</Text>;
+  const yearWeeks = weeks.filter((week) => week.year === year);
+  const availablePhases = phases.filter((phase) => yearWeeks.some((week) => week.kind === phase.value));
+  const requestedPhase = searchParams.get('phase');
+  const openPhase = availablePhases.find(({ value }) =>
+    yearWeeks.some((week) => week.kind === value && !isWeekClosed(week) && !isWeekNotYetOpen(week)),
+  );
+  const phase =
+    availablePhases.find((option) => option.value === requestedPhase)?.value ??
+    openPhase?.value ??
+    availablePhases.at(-1)?.value ??
+    'regular';
+  const weekLink = (week: string) => `?${new URLSearchParams({ year, phase, week })}`;
+  const listLink = `?${new URLSearchParams({ year, phase })}`;
+  const week = requestedYear === year && requestedPhase === phase ? selectedWeek : null;
 
   return (
     <Stack gap="lg">
-      {!weekSelected && (
-        <>
+      <Title order={1}>Submit Picks</Title>
+      {!week && (
+        <Group gap="sm" align="end">
           <Select
-            label="Year"
-            value={String(resolvedYear)}
-            onChange={(value) => value && handleYearChange(value)}
-            data={years.map((availableYear) => ({
-              label: String(availableYear),
-              value: String(availableYear),
-            }))}
+            label="Season"
+            value={year}
+            data={years}
+            onChange={(value) => value && setSearchParams({ year: value })}
             allowDeselect={false}
+            w={100}
           />
-          <SegmentedControl
-            value={resolvedView}
-            onChange={handleViewChange}
-            data={[
-              { label: 'Regular Season', value: 'regular' },
-              { label: 'Playoffs', value: 'playoff' },
-            ]}
-            size="sm"
-            fullWidth
-          />
-        </>
+          {availablePhases.length > 1 && (
+            <SegmentedControl
+              aria-label="Season phase"
+              value={phase}
+              data={availablePhases}
+              onChange={(value) => setSearchParams({ year, phase: value })}
+              style={{ maxWidth: '100%' }}
+            />
+          )}
+        </Group>
       )}
-      {resolvedView === 'regular' ? (
-        <RegularSeason key={resolvedYear} year={resolvedYear} onSelectionChange={setWeekSelected} />
+      {phase === 'regular' ? (
+        <RegularSeason key={year} year={Number(year)} week={week} listLink={listLink} weekLink={weekLink} />
       ) : (
-        <PlayOffs key={resolvedYear} year={resolvedYear} onSelectionChange={setWeekSelected} />
+        <PlayOffs key={year} year={Number(year)} week={week} listLink={listLink} weekLink={weekLink} />
       )}
     </Stack>
   );

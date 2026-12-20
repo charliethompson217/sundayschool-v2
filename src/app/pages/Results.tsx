@@ -1,127 +1,154 @@
-import { useState } from 'react';
-
 import { Group, Loader, Select, Stack, Tabs, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'react-router-dom';
 
 import { getPlayoffResults, getResultsWeeks, getSeasonLeaderboard, getWeekResults } from '@/app/API/scoreFunctions';
 import { SeasonLeaderboard, WeeklyLeaderboard } from '@/components/results/Leaderboards';
 import { PlayoffResults } from '@/components/results/PlayoffResults';
 import RegularSeasonWeeklyPicks from '@/components/results/RegularSeasonWeeklyPicks';
+import PeriodPicker from '@/components/shared/PeriodPicker';
+
+const resultTabs = [
+  { value: 'weekly-leaderboard', label: 'Weekly Leaderboard' },
+  { value: 'season-leaderboard', label: 'Season Leaderboard' },
+  { value: 'weekly-picks', label: 'Weekly Picks' },
+  { value: 'playoffs', label: 'Playoffs' },
+];
 
 export default function ResultsRoute() {
-  const [tab, setTab] = useState<string | null>('weekly-leaderboard');
-  const [selectedYear, setSelectedYear] = useState<string | null>(null);
-  const [selectedWeek, setSelectedWeek] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const tab = resultTabs.find((option) => option.value === params.get('view'))?.value ?? 'weekly-leaderboard';
+  const playoffTab = tab === 'playoffs';
+  const seasonTab = tab === 'season-leaderboard';
+  const weeklyTab = !seasonTab && !playoffTab;
+
   const schedule = useQuery({
-    queryKey: ['resultsWeeks'],
+    queryKey: ['publishedSchedules'],
     queryFn: getResultsWeeks,
     refetchInterval: 60_000,
   });
   const now = Date.now();
   const availableWeeks = (schedule.data ?? [])
     .filter((week) => week.kind === 'regular' && Date.parse(week.submission_closes_at) <= now)
-    .sort((a, b) => Number(b.year) - Number(a.year) || Number(b.week) - Number(a.week));
-  const playoffTab = tab === 'playoffs';
-  const years = [...new Set((playoffTab ? (schedule.data ?? []) : availableWeeks).map((week) => week.year))].sort(
-    (a, b) => Number(b) - Number(a),
-  );
-  const year = selectedYear && years.includes(selectedYear) ? selectedYear : years[0];
+    .sort((a, b) => Number(a.week) - Number(b.week));
+  const years = [...new Set(schedule.data?.map((week) => week.year))].sort((a, b) => Number(b) - Number(a));
+  const year =
+    years.find((option) => option === params.get('year')) ??
+    years.find((option) => availableWeeks.some((week) => week.year === option)) ??
+    years[0];
   const yearWeeks = availableWeeks.filter((week) => week.year === year);
-  const week = yearWeeks.find((week) => week.week === selectedWeek) ?? yearWeeks[0];
-  const seasonTab = tab === 'season-leaderboard';
+  const week = yearWeeks.find((option) => option.week === params.get('week')) ?? yearWeeks.at(-1);
+
   const weekly = useQuery({
-    queryKey: ['weeklyResults', week?.year, week?.week],
-    queryFn: () => (week ? getWeekResults(week.year, week.week) : null),
-    enabled: !seasonTab && !playoffTab && week !== undefined,
+    queryKey: ['weeklyResults', year, week?.week],
+    queryFn: () => getWeekResults(week!.year, week!.week),
+    enabled: weeklyTab && week !== undefined,
     refetchInterval: 60_000,
   });
   const season = useQuery({
     queryKey: ['seasonLeaderboard', year],
-    queryFn: () => (year ? getSeasonLeaderboard(year) : null),
-    enabled: seasonTab && year !== undefined,
+    queryFn: () => getSeasonLeaderboard(year),
+    enabled: seasonTab && yearWeeks.length > 0,
     refetchInterval: 60_000,
   });
-
   const playoffs = useQuery({
     queryKey: ['playoffResults', year],
-    queryFn: () => (year ? getPlayoffResults(year) : null),
+    queryFn: () => getPlayoffResults(year),
     enabled: playoffTab && year !== undefined,
     refetchInterval: 60_000,
   });
 
-  const activeResults = playoffTab ? playoffs : seasonTab ? season : weekly;
-  const loading = schedule.isPending || (year !== undefined && activeResults.isPending);
-  const error = schedule.isError
-    ? 'Failed to load the schedule.'
-    : activeResults.isError
-      ? 'Failed to load results. Try again in a moment.'
-      : null;
-  const empty = !year || (!playoffTab && (activeResults.data?.players.length ?? 0) === 0);
+  function changeTab(value: string | null) {
+    if (!value) return;
+    const next = new URLSearchParams(params);
+    next.set('view', value);
+    if (year) next.set('year', year);
+    if (week) next.set('week', week.week);
+    setParams(next);
+  }
+
+  function changeYear(value: string | null) {
+    if (value) setParams({ view: tab, year: value });
+  }
+
+  function changePeriod(key: 'week' | 'round', value: string) {
+    const next = new URLSearchParams(params);
+    next.set('view', tab);
+    next.set('year', year);
+    next.set(key, value);
+    setParams(next);
+  }
+
+  const results = playoffTab ? playoffs : seasonTab ? season : weekly;
+  const hasPeriod = year && (playoffTab || yearWeeks.length > 0);
+  const error =
+    schedule.isError && !schedule.data
+      ? 'Failed to load the schedule.'
+      : results.isError && !results.data
+        ? 'Failed to load results. Try again in a moment.'
+        : null;
 
   return (
-    <Stack gap="lg">
-      <Title order={2}>Results</Title>
-
-      <Tabs value={tab} onChange={setTab}>
-        <Tabs.List>
-          <Tabs.Tab value="weekly-leaderboard">Weekly Leaderboard</Tabs.Tab>
-          <Tabs.Tab value="season-leaderboard">Season Leaderboard</Tabs.Tab>
-          <Tabs.Tab value="weekly-picks">Weekly Picks</Tabs.Tab>
-          <Tabs.Tab value="playoffs">Playoffs</Tabs.Tab>
+    <Stack gap="md">
+      <Group justify="space-between" align="end">
+        <Title order={1}>Results</Title>
+        {year && (
+          <Select label="Season" data={years} value={year} onChange={changeYear} allowDeselect={false} w={100} />
+        )}
+      </Group>
+      <Tabs value={tab} onChange={changeTab}>
+        <Tabs.List grow>
+          {resultTabs.map(({ value, label }) => (
+            <Tabs.Tab key={value} value={value}>
+              {label}
+            </Tabs.Tab>
+          ))}
         </Tabs.List>
-
-        <Stack gap="md" pt="md">
-          {year && (
-            <Group align="end">
-              <Select
-                label="Season"
-                data={years}
-                value={year}
-                onChange={(value) => {
-                  setSelectedYear(value);
-                  setSelectedWeek(null);
-                }}
-                allowDeselect={false}
-                w={115}
-              />
-              {!seasonTab && !playoffTab && (
-                <Select
-                  label="Week"
-                  data={yearWeeks.map(({ week }) => ({ value: week, label: `Week ${week}` }))}
-                  value={week?.week ?? null}
-                  onChange={setSelectedWeek}
-                  allowDeselect={false}
-                  w={145}
-                />
-              )}
-            </Group>
-          )}
-
-          {error ? (
-            <Text role="alert" c="red">
-              {error}
-            </Text>
-          ) : loading ? (
-            <Loader aria-label="Loading results" />
-          ) : empty ? (
-            <Text c="dimmed">No results available.</Text>
-          ) : (
-            <>
-              <Tabs.Panel value="weekly-leaderboard">
-                {tab === 'weekly-leaderboard' && weekly.data && <WeeklyLeaderboard results={weekly.data} />}
-              </Tabs.Panel>
-              <Tabs.Panel value="season-leaderboard">
-                {seasonTab && season.data && <SeasonLeaderboard results={season.data} />}
-              </Tabs.Panel>
-              <Tabs.Panel value="weekly-picks">
-                {tab === 'weekly-picks' && weekly.data && <RegularSeasonWeeklyPicks results={weekly.data} />}
-              </Tabs.Panel>
-              <Tabs.Panel value="playoffs">
-                {playoffTab && playoffs.data && <PlayoffResults key={year} results={playoffs.data} />}
-              </Tabs.Panel>
-            </>
-          )}
-        </Stack>
+        {resultTabs.map(({ value }) => (
+          <Tabs.Panel key={value} value={value} pt="md">
+            {value === tab && (
+              <Stack gap="md">
+                {weeklyTab && week && (
+                  <PeriodPicker
+                    label="Week"
+                    options={yearWeeks.map(({ week }) => ({ value: week, label: `Week ${week}` }))}
+                    value={week.week}
+                    onChange={(value) => changePeriod('week', value)}
+                  />
+                )}
+                {error ? (
+                  <Text role="alert" c="red">
+                    {error}
+                  </Text>
+                ) : schedule.isPending || (hasPeriod && results.isPending) ? (
+                  <Loader aria-label="Loading results" />
+                ) : !hasPeriod ? (
+                  <Text c="dimmed">
+                    {year
+                      ? 'No regular season results are available for this season yet.'
+                      : 'No results are available yet.'}
+                  </Text>
+                ) : !playoffTab && !results.data?.players.length ? (
+                  <Text c="dimmed">No picks have been recorded for this {seasonTab ? 'season' : 'week'} yet.</Text>
+                ) : (
+                  <>
+                    {tab === 'weekly-leaderboard' && weekly.data && <WeeklyLeaderboard results={weekly.data} />}
+                    {tab === 'weekly-picks' && weekly.data && <RegularSeasonWeeklyPicks results={weekly.data} />}
+                    {seasonTab && season.data && <SeasonLeaderboard results={season.data} />}
+                    {playoffTab && playoffs.data && (
+                      <PlayoffResults
+                        key={year}
+                        results={playoffs.data}
+                        selectedRound={params.get('round')}
+                        onRoundChange={(value) => changePeriod('round', value)}
+                      />
+                    )}
+                  </>
+                )}
+              </Stack>
+            )}
+          </Tabs.Panel>
+        ))}
       </Tabs>
     </Stack>
   );

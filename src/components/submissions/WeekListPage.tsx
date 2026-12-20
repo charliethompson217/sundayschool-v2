@@ -1,21 +1,27 @@
-import { type ReactNode, useState } from 'react';
+import { Fragment, type ReactNode, useState } from 'react';
 
-import { ActionIcon, Button, Collapse, Divider, Group, Loader, Stack, Text, Title } from '@mantine/core';
-import { IconChevronDown, IconChevronLeft, IconChevronUp } from '@tabler/icons-react';
+import { Alert, Badge, Button, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core';
+import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 
+import linkClasses from '@/components/shared/ScheduleLink.module.css';
+import { formatScheduleDate, getWeekLabel } from '@/components/shared/scheduleDisplay';
 import type { WeekMeta } from '@/types/schedules';
+import type { PickKind } from '@/types/submissions';
 
 import { isWeekClosed, isWeekNotYetOpen } from './weekUtils';
+import classes from './WeekListPage.module.css';
 
-// ── WeekListPage ─────────────────────────────────────────────────────────────
+export interface PicksNavigation {
+  year: number;
+  week: string | null;
+  listLink: string;
+  weekLink: (week: string) => string;
+}
 
-interface WeekListPageProps<T> {
-  title: string;
-  emptyMessage: string;
-  localStorageKey: string;
-  closedLabel?: string;
-  queryKey: string;
+interface WeekListPageProps<T> extends PicksNavigation {
+  kind: PickKind;
   queryFn: () => Promise<WeekMeta[]>;
   submissions: Record<number, T>;
   submitPicks: (year: number, seasonType: number, week: number, submission: T) => Promise<void>;
@@ -25,141 +31,190 @@ interface WeekListPageProps<T> {
     existingSubmission: T | undefined;
     readOnly: boolean;
   }) => ReactNode;
-  renderWeekRow: (meta: WeekMeta, onClick: () => void) => ReactNode;
-  onSelectionChange?: (hasSelection: boolean) => void;
-  extraLoading?: boolean;
-  weekIsClosed?: (meta: WeekMeta) => boolean;
+  isLoadingSubmissions: boolean;
+  isErrorSubmissions: boolean;
+}
+
+function getWeekStatus(meta: WeekMeta) {
+  if (isWeekNotYetOpen(meta)) return 'upcoming';
+  if (!isWeekClosed(meta)) return 'open';
+  return Date.parse(meta.file_submission_closes_at ?? '') > Date.now() ? 'file-open' : 'closed';
+}
+
+function WeekRow({ meta, saved, to }: { meta: WeekMeta; saved: boolean; to: string }) {
+  const status = getWeekStatus(meta);
+  const playoff = meta.kind === 'playoff';
+  const upcoming = status === 'upcoming';
+  const closed = status === 'closed';
+  const fileOnly = status === 'file-open';
+  const title = getWeekLabel(meta);
+  const date = upcoming
+    ? meta.submission_opens_at
+    : fileOnly
+      ? meta.file_submission_closes_at
+      : meta.submission_closes_at;
+  const picks = playoff ? 'bets' : 'picks';
+  const action = closed
+    ? `View ${picks}`
+    : fileOnly
+      ? 'File picks'
+      : saved
+        ? `Edit ${picks}`
+        : playoff
+          ? 'Place bets'
+          : 'Make picks';
+
+  const content = (
+    <Group justify="space-between" gap="xs">
+      <Stack gap={4}>
+        <Group gap="xs">
+          <Text fw={650}>{title}</Text>
+          <Badge size="sm" variant="light" color={closed ? 'gray' : upcoming ? 'blue' : 'green'}>
+            {closed ? 'Closed' : upcoming ? 'Upcoming' : fileOnly ? 'File open' : 'Open'}
+          </Badge>
+          {saved && (
+            <Badge size="sm" variant="outline" color="gray">
+              Saved
+            </Badge>
+          )}
+        </Group>
+        {date && (
+          <Text size="sm" c="dimmed">
+            {upcoming ? 'Opens' : fileOnly ? 'Last File kickoff' : closed ? 'Closed' : 'Closes'}{' '}
+            {formatScheduleDate(date)}
+          </Text>
+        )}
+      </Stack>
+      {!upcoming && (
+        <Group gap={4} wrap="nowrap" c="blue">
+          <Text size="sm" fw={600}>
+            {action}
+          </Text>
+          <IconChevronRight size={17} aria-hidden="true" />
+        </Group>
+      )}
+    </Group>
+  );
+
+  return upcoming ? (
+    <Paper withBorder p="md" radius="md">
+      {content}
+    </Paper>
+  ) : (
+    <Paper component={Link} to={to} withBorder p="md" radius="md" className={linkClasses.link}>
+      {content}
+    </Paper>
+  );
 }
 
 export default function WeekListPage<T>({
-  title,
-  emptyMessage,
-  localStorageKey,
-  closedLabel = 'previous weeks',
-  queryKey,
+  kind,
+  year,
+  week,
+  listLink,
+  weekLink,
   queryFn,
   submissions,
   submitPicks,
   renderForm,
-  renderWeekRow,
-  onSelectionChange,
-  extraLoading,
-  weekIsClosed = isWeekClosed,
+  isLoadingSubmissions,
+  isErrorSubmissions,
 }: WeekListPageProps<T>) {
-  const [selectedWeek, setSelectedWeek] = useState<WeekMeta | null>(null);
-  const [showClosed, setShowClosed] = useState(() => {
-    return localStorage.getItem(localStorageKey) === 'true';
-  });
-
-  function selectWeek(meta: WeekMeta | null) {
-    setSelectedWeek(meta);
-    onSelectionChange?.(meta !== null);
-  }
-
+  const [showPast, setShowPast] = useState<boolean | null>(null);
   const {
     data: weekMetas,
-    isLoading,
+    isPending,
     isError,
   } = useQuery({
-    queryKey: [queryKey],
+    queryKey: ['pickSchedule', year, kind],
     queryFn,
     refetchInterval: 30_000,
   });
+  const playoff = kind === 'playoff';
+  const period = playoff ? 'rounds' : 'weeks';
+  const selected = weekMetas?.find((meta) => meta.week === week);
+  const selectedStatus = selected && getWeekStatus(selected);
 
-  const openWeeks = weekMetas?.filter((m) => !weekIsClosed(m) && !isWeekNotYetOpen(m)) ?? [];
-  const closedWeeks = weekMetas?.filter((m) => weekIsClosed(m)) ?? [];
-
-  function handleSubmit(submission: T) {
-    if (selectedWeek) {
-      return submitPicks(
-        parseInt(selectedWeek.year, 10),
-        parseInt(selectedWeek.season_type, 10),
-        parseInt(selectedWeek.week, 10),
-        submission,
-      );
-    }
-    return Promise.resolve();
-  }
-
-  if (isLoading || extraLoading) {
-    return <Loader />;
-  }
-
-  if (isError) {
-    return <Text c="red">Failed to load schedule. Please try again.</Text>;
-  }
-
-  if (selectedWeek) {
-    const closed = weekIsClosed(selectedWeek);
-    const weekNum = parseInt(selectedWeek.week, 10);
+  if (week) {
     return (
       <Stack>
-        <Group>
-          <ActionIcon variant="subtle" onClick={() => selectWeek(null)}>
-            <IconChevronLeft size={18} />
-          </ActionIcon>
+        <Group gap="sm">
+          <Button component={Link} to={listLink} replace variant="light" leftSection={<IconChevronLeft size={18} />}>
+            Back to {period}
+          </Button>
           <Text size="sm" c="dimmed">
-            Back to {closedLabel.includes('round') ? 'rounds' : 'weeks'}
+            {year} {playoff ? 'Playoffs' : 'Regular Season'}
           </Text>
         </Group>
-
-        {renderForm({
-          weekMeta: selectedWeek,
-          onSubmit: handleSubmit,
-          existingSubmission: submissions[weekNum],
-          readOnly: closed,
-        })}
+        {selected && <Title order={2}>{getWeekLabel(selected)}</Title>}
+        {isPending ? (
+          <Loader aria-label="Loading schedule" />
+        ) : isError && !weekMetas ? (
+          <Alert color="red">Failed to load the schedule.</Alert>
+        ) : !selected ? (
+          <Alert>This {playoff ? 'round' : 'week'} is unavailable.</Alert>
+        ) : selectedStatus === 'upcoming' ? (
+          <WeekRow meta={selected} saved={false} to={weekLink(selected.week)} />
+        ) : isLoadingSubmissions ? (
+          <Loader aria-label="Loading your submissions" />
+        ) : isErrorSubmissions ? (
+          <Alert color="red">Failed to load your {playoff ? 'bets' : 'picks'}.</Alert>
+        ) : (
+          <Fragment key={selected.week}>
+            {renderForm({
+              weekMeta: selected,
+              onSubmit: (submission) =>
+                submitPicks(year, Number(selected.season_type), Number(selected.week), submission),
+              existingSubmission: submissions[Number(selected.week)],
+              readOnly: selectedStatus === 'closed',
+            })}
+          </Fragment>
+        )}
       </Stack>
     );
   }
 
+  if (isPending) return <Loader aria-label="Loading schedule" />;
+  if (!weekMetas) return <Alert color="red">Failed to load the schedule.</Alert>;
+
+  const openWeeks = weekMetas.filter((meta) => ['open', 'file-open'].includes(getWeekStatus(meta)));
+  const upcomingWeeks = weekMetas.filter((meta) => getWeekStatus(meta) === 'upcoming');
+  const closedWeeks = weekMetas.filter((meta) => getWeekStatus(meta) === 'closed').reverse();
+  const pastExpanded = showPast ?? openWeeks.length === 0;
+
+  function renderRow(meta: WeekMeta) {
+    return (
+      <WeekRow key={meta.week} meta={meta} saved={Boolean(submissions[Number(meta.week)])} to={weekLink(meta.week)} />
+    );
+  }
+
   return (
-    <Stack>
-      <Title order={3}>{title}</Title>
-      <Text size="sm" c="dimmed">
-        Select a {closedLabel.includes('round') ? 'round' : 'week'} to submit or review your picks.
-      </Text>
-
-      <Stack gap="sm">
-        {openWeeks.length > 0 ? (
-          openWeeks.map((meta) => <div key={meta.week}>{renderWeekRow(meta, () => selectWeek(meta))}</div>)
-        ) : (
-          <Text size="sm" c="dimmed">
-            {emptyMessage}
-          </Text>
-        )}
-      </Stack>
-
+    <Stack gap="md" maw={820}>
+      <Title order={2} size="h3">
+        {playoff ? 'Playoff rounds' : 'Regular season weeks'}
+      </Title>
+      {openWeeks.length ? (
+        <Stack gap="xs">{openWeeks.map(renderRow)}</Stack>
+      ) : (
+        <Text c="dimmed" size="sm">
+          {playoff ? 'No rounds are open for betting.' : 'No weeks are open for picks.'}
+        </Text>
+      )}
+      {upcomingWeeks.length > 0 && <Stack gap="xs">{upcomingWeeks.map(renderRow)}</Stack>}
       {closedWeeks.length > 0 && (
-        <Stack gap="sm">
-          <Divider
-            labelPosition="left"
-            label={
-              <Button
-                size="xs"
-                variant="subtle"
-                color="gray"
-                leftSection={showClosed ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
-                onClick={() =>
-                  setShowClosed((v) => {
-                    const next = !v;
-                    localStorage.setItem(localStorageKey, String(next));
-                    return next;
-                  })
-                }
-              >
-                {showClosed ? 'Hide' : 'Show'} {closedLabel} ({closedWeeks.length})
-              </Button>
-            }
-          />
-          <Collapse in={showClosed}>
-            <Stack gap="sm">
-              {closedWeeks.map((meta) => (
-                <div key={meta.week}>{renderWeekRow(meta, () => selectWeek(meta))}</div>
-              ))}
-            </Stack>
-          </Collapse>
-        </Stack>
+        <details
+          open={pastExpanded}
+          onToggle={(event) => {
+            if (event.currentTarget.open !== pastExpanded) setShowPast(event.currentTarget.open);
+          }}
+        >
+          <summary className={classes.summary}>
+            Past {period} ({closedWeeks.length})
+          </summary>
+          <Stack gap="xs" mt="xs">
+            {closedWeeks.map(renderRow)}
+          </Stack>
+        </details>
       )}
     </Stack>
   );

@@ -224,10 +224,11 @@ function RegularSeasonPicksFormInner({ lineup, onSubmit, existingSubmission, now
       )}
 
       <Stack gap={2}>
-        <Text c="dimmed" size="xs">
-          Week {lineup.week}
-          {readOnly ? '' : ` — Step ${stepNum} of ${steps.length}`}
-        </Text>
+        {!readOnly && (
+          <Text c="dimmed" size="xs">
+            Step {stepNum} of {steps.length}
+          </Text>
+        )}
         <Title order={3}>{readOnly ? 'Your picks' : STEP_TITLES[step]}</Title>
         {!readOnly && (
           <Text size="sm" c="dimmed">

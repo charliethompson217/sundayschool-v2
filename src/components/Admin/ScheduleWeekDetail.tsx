@@ -24,6 +24,7 @@ import { DateTimePicker } from '@mantine/dates';
 
 import { getScheduleWeekDetail, updateScheduleWeek } from '@/app/API/adminFunctions';
 import { getSeasonLeaderboard } from '@/app/API/scoreFunctions';
+import { getWeekLabel } from '@/components/shared/scheduleDisplay';
 import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { ScheduleGame, WeekDetail, WeekMeta, WeekUpdateBody } from '@/types/schedules';
 
@@ -219,7 +220,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
       });
       queryClient.invalidateQueries({ queryKey: ['scheduleWeeks'] });
       queryClient.invalidateQueries({ queryKey: ['publishedSchedules'] });
-      queryClient.invalidateQueries({ queryKey: ['resultsWeeks'] });
+      queryClient.invalidateQueries({ queryKey: ['pickSchedule'] });
       setMetaForm(metaToFormState(data.meta));
       setGamesForms(Object.fromEntries(data.games.map((g) => [g.game_id, gameToFormState(g)])));
       setSaveError(null);
@@ -233,11 +234,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   });
 
   function handleBack() {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('week');
-      return next;
-    });
+    setSearchParams({ year, seasonType }, { replace: true });
   }
 
   function updateMeta<K extends keyof MetaFormState>(key: K, value: MetaFormState[K]) {
@@ -287,7 +284,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
 
   const isPlayoff = detail.meta.kind === 'playoff';
   const locked = isPlayoff && detail.meta.is_published;
-  const weekLabel = isPlayoff && detail.meta.round_name ? detail.meta.round_name : `Week ${detail.meta.week}`;
+  const weekLabel = getWeekLabel(detail.meta);
   const seasonLabel = SEASON_TYPE_LABELS[seasonType] ?? `Season ${seasonType}`;
 
   const sortedGames = [...detail.games].sort((a, b) => {
@@ -309,9 +306,6 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
           <Text size="lg" c="dimmed">
             {year} · {seasonLabel}
           </Text>
-          <Badge color={isPlayoff ? 'grape' : 'blue'} variant="light">
-            {isPlayoff ? 'Playoff' : 'Regular Season'}
-          </Badge>
           <Badge color={metaForm.is_published ? 'green' : 'yellow'} variant="light">
             {metaForm.is_published ? 'Published' : 'Draft'}
           </Badge>

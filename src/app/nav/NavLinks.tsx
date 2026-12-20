@@ -23,25 +23,30 @@ export function NavLinks({ showLabels, onMobileClose }: Props) {
 
   return (
     <>
-      {navRoutes.map(({ path, label, icon: Icon }) => (
-        <Tooltip
-          key={path}
-          label={label}
-          position="right"
-          withArrow
-          transitionProps={{ duration: 200 }}
-          disabled={label === undefined || showLabels}
-        >
-          <NavLink
-            component={Link}
-            to={path}
-            label={showLabels ? label : undefined}
-            leftSection={Icon ? <Icon size="1.2rem" stroke={1.5} /> : undefined}
-            active={location.pathname === path}
-            onClick={handleClick}
-          />
-        </Tooltip>
-      ))}
+      {navRoutes.map(({ path, label, icon: Icon }) => {
+        const active = location.pathname === path || (path !== '/' && location.pathname.startsWith(`${path}/`));
+        return (
+          <Tooltip
+            key={path}
+            label={label}
+            position="right"
+            withArrow
+            transitionProps={{ duration: 200 }}
+            disabled={label === undefined || showLabels}
+          >
+            <NavLink
+              component={Link}
+              to={path}
+              label={showLabels ? label : undefined}
+              leftSection={Icon ? <Icon size="1.2rem" stroke={1.5} /> : undefined}
+              active={active}
+              aria-current={active ? 'page' : undefined}
+              aria-label={label}
+              onClick={handleClick}
+            />
+          </Tooltip>
+        );
+      })}
     </>
   );
 }

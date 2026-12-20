@@ -19,20 +19,26 @@ function isValidTab(value: string | undefined): value is AdminTab {
 export default function AdminRoute() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
+  const [params] = useSearchParams();
 
   const activeTab: AdminTab = isValidTab(tab) ? tab : 'users';
 
   function handleTabChange(value: string | null) {
-    if (value) {
-      setSearchParams({});
-      navigate(`/admin/${value}`);
+    if (!value) return;
+    const next = new URLSearchParams();
+    const scheduleTabs = ['schedule', 'picks'];
+    if (scheduleTabs.includes(activeTab) && scheduleTabs.includes(value)) {
+      for (const key of ['year', 'seasonType']) {
+        const selected = params.get(key);
+        if (selected) next.set(key, selected);
+      }
     }
+    navigate({ pathname: `/admin/${value}`, search: next.toString() });
   }
 
   return (
     <Stack gap="lg">
-      <Title order={1}>Admin Page</Title>
+      <Title order={1}>Admin</Title>
 
       <Tabs value={activeTab} onChange={handleTabChange}>
         <Tabs.List>

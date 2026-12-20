@@ -1,7 +1,6 @@
-import { useState } from 'react';
+import { Accordion, Alert, Badge, Group, Paper, Stack, Table, Text, Title } from '@mantine/core';
 
-import { Accordion, Alert, Badge, Group, Paper, Select, Stack, Table, Text, Title } from '@mantine/core';
-
+import PeriodPicker from '@/components/shared/PeriodPicker';
 import type { PlayoffResultsResponse } from '@/types/results';
 import { getTeamName, type TeamID } from '@/types/teams';
 import { StandingsTable } from './Leaderboards';
@@ -100,8 +99,15 @@ function RoundResults({
   );
 }
 
-export function PlayoffResults({ results }: { results: PlayoffResultsResponse }) {
-  const [selectedRound, setSelectedRound] = useState<string | null>(null);
+export function PlayoffResults({
+  results,
+  selectedRound,
+  onRoundChange,
+}: {
+  results: PlayoffResultsResponse;
+  selectedRound: string | null;
+  onRoundChange: (round: string) => void;
+}) {
   const round = results.rounds.find(({ week }) => week === selectedRound) ?? results.rounds.at(-1);
   if (results.status === 'waiting')
     return <Text c="dimmed">No playoff rounds have been published for this season.</Text>;
@@ -148,14 +154,13 @@ export function PlayoffResults({ results }: { results: PlayoffResultsResponse })
       )}
       {round && (
         <Stack gap="sm">
+          <Title order={3}>Round results</Title>
           <Group align="end">
-            <Select
+            <PeriodPicker
               label="Round"
-              data={results.rounds.map(({ week, name }) => ({ value: week, label: name }))}
+              options={results.rounds.map(({ week, name }) => ({ value: week, label: name }))}
               value={round.week}
-              onChange={setSelectedRound}
-              allowDeselect={false}
-              w={245}
+              onChange={onRoundChange}
             />
             <Badge variant="light" color={round.complete ? 'green' : 'blue'} mb="xs">
               {round.complete ? 'Settled' : 'Awaiting results'}

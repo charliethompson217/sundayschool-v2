@@ -42,7 +42,7 @@ export const routes: RouteConfig[] = [
     label: 'Results',
     icon: IconChartDots,
     showInNav: true,
-    requiresAuth: false,
+    requiresAuth: true,
   },
   {
     path: '/admin',

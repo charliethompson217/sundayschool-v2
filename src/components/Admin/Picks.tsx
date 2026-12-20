@@ -1,42 +1,29 @@
-import { useState } from 'react';
-
 import {
   Alert,
   Badge,
   Box,
-  Button,
   Divider,
   Group,
   Paper,
-  Select,
   SimpleGrid,
   Skeleton,
   Stack,
   Text,
   ThemeIcon,
-  Title,
   Tooltip,
 } from '@mantine/core';
 import { IconCheck, IconClock, IconCoin, IconTrophy, IconX } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
-import { getAdminWeekSubmissions, getScheduleWeekDetail, getScheduleWeeks, getUsers } from '@/app/API/adminFunctions';
+import { getAdminWeekSubmissions, getScheduleWeekDetail, getUsers } from '@/app/API/adminFunctions';
 import getLogo from '@/assets/logo-map';
-import type { ScheduleGame, WeekMeta } from '@/types/schedules';
+import PeriodPicker from '@/components/shared/PeriodPicker';
+import { getWeekLabel } from '@/components/shared/scheduleDisplay';
 import type { TeamID } from '@/types/teams';
 import { getTeamName } from '@/types/teams';
 
-// ── Constants ─────────────────────────────────────────────────────────────────
-
-const CURRENT_YEAR = new Date().getFullYear();
-const YEAR_OPTIONS = Array.from({ length: 5 }, (_, i) => {
-  const y = (CURRENT_YEAR - i).toString();
-  return { value: y, label: y };
-});
-const SEASON_TYPE_OPTIONS = [
-  { value: '2', label: 'Regular Season' },
-  { value: '3', label: 'Playoffs' },
-];
+import SeasonFilters from './SeasonFilters';
+import { useScheduleFilter } from './useScheduleFilter';
 
 const CELL_SIZE = 52;
 
@@ -322,45 +309,34 @@ function PlayoffPicksCard({
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function Picks() {
-  // Inputs (not yet committed)
-  const [yearInput, setYearInput] = useState(localStorage.getItem('adminPicks_year') ?? CURRENT_YEAR.toString());
-  const [seasonTypeInput, setSeasonTypeInput] = useState(localStorage.getItem('adminPicks_seasonType') ?? '2');
-
-  // Whether a Load has been executed for the current inputs.
-  // Changing year or seasonType resets this so the week selector disappears.
-  const [loadedFilter, setLoadedFilter] = useState<{ year: string; seasonType: string } | null>(null);
-  const [selectedWeek, setSelectedWeek] = useState<string | null>(null);
-
-  const isPlayoff = (loadedFilter?.seasonType ?? seasonTypeInput) === '3';
-
-  // ── Data fetching ────────────────────────────────────────────────────────
+  const { params, setParams, filter, changeFilter, schedule, weeks } = useScheduleFilter('adminPicks');
+  const { year, seasonType } = filter;
+  const isPlayoff = seasonType === '3';
+  const requestedWeek = params.get('week');
+  const now = Date.now();
+  const selectedWeek = (
+    weeks.find((meta) => meta.week === requestedWeek) ??
+    weeks
+      .filter((meta) => meta.is_published && (!meta.submission_opens_at || Date.parse(meta.submission_opens_at) <= now))
+      .at(-1) ??
+    weeks[0]
+  )?.week;
 
   const { data: users = [] } = useQuery({
     queryKey: ['adminUsers'],
     queryFn: getUsers,
   });
 
-  const { data: weeks = [], isLoading: isLoadingWeeks } = useQuery({
-    queryKey: ['scheduleWeeks', loadedFilter],
-    queryFn: () => getScheduleWeeks({ year: loadedFilter!.year, seasonType: loadedFilter!.seasonType }),
-    enabled: !!loadedFilter,
-  });
-
-  const weekOptions = [...weeks]
-    .sort((a: WeekMeta, b: WeekMeta) => parseInt(a.week) - parseInt(b.week))
-    .map((w: WeekMeta) => ({ value: w.week, label: w.round_name ?? `Week ${w.week}` }));
-
-  // Fetch week detail (needed to map gameId → teams for playoff bets)
   const { data: weekDetail } = useQuery({
-    queryKey: ['scheduleWeekDetail', loadedFilter?.year, loadedFilter?.seasonType, selectedWeek],
-    queryFn: () => getScheduleWeekDetail(loadedFilter!.year, loadedFilter!.seasonType, selectedWeek!),
-    enabled: !!loadedFilter && !!selectedWeek && isPlayoff,
+    queryKey: ['scheduleWeekDetail', year, seasonType, selectedWeek],
+    queryFn: () => getScheduleWeekDetail(year, seasonType, selectedWeek!),
+    enabled: selectedWeek !== undefined && isPlayoff,
   });
 
   // Build gameId → { home, away } map from the week detail's ESPN data
   const gameMap: GameMap = {};
   if (weekDetail) {
-    for (const game of weekDetail.games as ScheduleGame[]) {
+    for (const game of weekDetail.games) {
       if (game.espn?.home && game.espn?.away) {
         gameMap[game.game_id] = {
           home: game.espn.home as TeamID,
@@ -375,9 +351,9 @@ export default function Picks() {
     isLoading: isLoadingSubmissions,
     isError: isSubmissionsError,
   } = useQuery({
-    queryKey: ['adminSubmissions', loadedFilter?.year, loadedFilter?.seasonType, selectedWeek],
-    queryFn: () => getAdminWeekSubmissions(loadedFilter!.year, loadedFilter!.seasonType, selectedWeek!),
-    enabled: !!loadedFilter && !!selectedWeek,
+    queryKey: ['adminSubmissions', year, seasonType, selectedWeek],
+    queryFn: () => getAdminWeekSubmissions(year, seasonType, selectedWeek!),
+    enabled: selectedWeek !== undefined,
   });
 
   // ── Derived ──────────────────────────────────────────────────────────────
@@ -387,129 +363,39 @@ export default function Picks() {
   const submittedIds = new Set(Object.keys(submissions));
   const notSubmitted = players.filter((u) => !submittedIds.has(u.id));
 
-  const selectedWeekMeta = weeks.find((w: WeekMeta) => w.week === selectedWeek);
-  const weekLabel = selectedWeekMeta?.round_name ?? (selectedWeek ? `Week ${selectedWeek}` : null);
-  const seasonLabel = SEASON_TYPE_OPTIONS.find((o) => o.value === (loadedFilter?.seasonType ?? seasonTypeInput))?.label;
-
   function getUserName(userId: string): string {
     const u = userById[userId];
     if (!u) return userId;
     return `${u.firstName} ${u.lastName}`.trim() || u.username;
   }
 
-  // ── Handlers ─────────────────────────────────────────────────────────────
-
-  function handleSeasonTypeChange(v: string | null) {
-    setSeasonTypeInput(v ?? '2');
-    // Changing season type invalidates the current loaded state
-    setLoadedFilter(null);
-    setSelectedWeek(null);
-  }
-
-  function handleYearChange(v: string | null) {
-    setYearInput(v ?? CURRENT_YEAR.toString());
-    setLoadedFilter(null);
-    setSelectedWeek(null);
-  }
-
-  function handleLoad() {
-    localStorage.setItem('adminPicks_year', yearInput);
-    localStorage.setItem('adminPicks_seasonType', seasonTypeInput);
-    setSelectedWeek(null);
-    setLoadedFilter({ year: yearInput, seasonType: seasonTypeInput });
-  }
-
-  // ── Render ────────────────────────────────────────────────────────────────
-
-  const weeksLoaded = !!loadedFilter && !isLoadingWeeks;
-
   return (
-    <Stack gap="lg">
-      {/* Step 1: Season filter */}
-      <Paper withBorder p="md" radius="md">
-        <Stack gap="sm">
-          <Text size="sm" fw={600} c="dimmed">
-            Step 1 — Choose season
-          </Text>
-          <Group align="flex-end" gap="sm" wrap="wrap">
-            <Select
-              label="Year"
-              value={yearInput}
-              onChange={handleYearChange}
-              data={YEAR_OPTIONS}
-              w={100}
-              allowDeselect={false}
-            />
-            <Select
-              label="Season Type"
-              value={seasonTypeInput}
-              onChange={handleSeasonTypeChange}
-              data={SEASON_TYPE_OPTIONS}
-              w={170}
-              allowDeselect={false}
-            />
-            <Button onClick={handleLoad} loading={!!loadedFilter && isLoadingWeeks}>
-              Load weeks
-            </Button>
-          </Group>
+    <Stack gap="md">
+      <Group align="end" gap="sm">
+        <SeasonFilters filter={filter} onChange={changeFilter} />
+        {selectedWeek && (
+          <PeriodPicker
+            label={isPlayoff ? 'Round' : 'Week'}
+            options={weeks.map((meta) => ({ value: meta.week, label: getWeekLabel(meta) }))}
+            value={selectedWeek}
+            onChange={(week) => setParams({ ...filter, week })}
+          />
+        )}
+      </Group>
 
-          {/* Step 2: Week selector — only shown after Load */}
-          {weeksLoaded && weekOptions.length > 0 && (
-            <>
-              <Divider />
-              <Text size="sm" fw={600} c="dimmed">
-                Step 2 — Choose week
-              </Text>
-              <Group align="flex-end" gap="sm" wrap="wrap">
-                <Select
-                  label="Week"
-                  placeholder="Select a week…"
-                  value={selectedWeek}
-                  onChange={setSelectedWeek}
-                  data={weekOptions}
-                  w={200}
-                  allowDeselect={false}
-                />
-                {selectedWeek && !isLoadingSubmissions && (
-                  <Badge
-                    variant="outline"
-                    size="lg"
-                    style={{
-                      background: 'var(--app-admin-table-summary-chip-bg)',
-                      color: 'var(--app-admin-table-summary-chip-text)',
-                      borderColor: 'var(--app-admin-table-summary-chip-border)',
-                      fontWeight: 600,
-                    }}
-                  >
-                    {submittedIds.size} / {players.length} submitted
-                  </Badge>
-                )}
-              </Group>
-            </>
-          )}
-
-          {weeksLoaded && weekOptions.length === 0 && (
-            <Text size="sm" c="dimmed">
-              No weeks found for this season.
-            </Text>
-          )}
-        </Stack>
-      </Paper>
-
-      {/* Heading */}
-      {loadedFilter && (
-        <div>
-          <Title order={3}>
-            {loadedFilter.year} {seasonLabel}
-            {weekLabel && ` — ${weekLabel}`}
-          </Title>
-          <Text size="sm" c="dimmed" mt={2}>
-            {selectedWeek
-              ? "Everyone's picks for this week. Players who haven't submitted appear at the bottom."
-              : 'Select a week above to view submissions.'}
-          </Text>
-        </div>
-      )}
+      {schedule.isError && !schedule.data ? (
+        <Alert color="red">Failed to load the schedule.</Alert>
+      ) : schedule.isPending ? (
+        <Skeleton height={100} radius="md" aria-label="Loading schedule" />
+      ) : !selectedWeek ? (
+        <Text c="dimmed">
+          No {isPlayoff ? 'rounds' : 'weeks'} have been imported for {year}.
+        </Text>
+      ) : !isLoadingSubmissions && !isSubmissionsError ? (
+        <Text c="dimmed" size="sm">
+          {submittedIds.size} of {players.length} players submitted
+        </Text>
+      ) : null}
 
       {/* Error */}
       {isSubmissionsError && (

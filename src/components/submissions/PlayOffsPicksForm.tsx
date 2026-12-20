@@ -16,10 +16,11 @@ import {
   ThemeIcon,
   Title,
 } from '@mantine/core';
-import { IconCircleCheck, IconCoin, IconLock, IconTrophy } from '@tabler/icons-react';
+import { IconCircleCheck, IconCoin, IconLock } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
 import { getPlayOffsWeekGames, type PlayoffWageableGame } from '@/app/API/scheduleFunctions';
+import { getWeekLabel } from '@/components/shared/scheduleDisplay';
 import { getPlayoffBudget } from '@/app/API/scoreFunctions';
 import { getPlayoffRules } from '@/types/playoff-schedule';
 import { playoffBudgetMessages } from '@/types/results';
@@ -370,7 +371,7 @@ function PlayOffsPicksFormInner({
 
   // ── Shared header / bucks bar ──────────────────────────────────────────────
 
-  const roundLabel = weekMeta.round_name ?? `Playoff Week ${weekMeta.week}`;
+  const roundLabel = getWeekLabel(weekMeta);
 
   const reviewTotal = pendingSubmission
     ? pendingSubmission.straightBets.reduce((s, b) => s + b.amount, 0) + (pendingSubmission.parlayBet?.amount ?? 0)
@@ -410,12 +411,6 @@ function PlayOffsPicksFormInner({
         )}
 
         <Stack gap={2}>
-          <Group gap="xs" align="center">
-            <IconTrophy size={18} color="var(--mantine-color-yellow-6)" />
-            <Text c="dimmed" size="xs">
-              {roundLabel}
-            </Text>
-          </Group>
           <Title order={3}>{readOnly ? 'Your bets' : 'Review your bets'}</Title>
           {!readOnly && (
             <Text size="sm" c="dimmed">
@@ -545,12 +540,6 @@ function PlayOffsPicksFormInner({
   return (
     <Stack>
       <Stack gap={2}>
-        <Group gap="xs" align="center">
-          <IconTrophy size={18} color="var(--mantine-color-yellow-6)" />
-          <Text c="dimmed" size="xs">
-            {roundLabel}
-          </Text>
-        </Group>
         <Title order={3}>Place your bets</Title>
         <Text size="sm" c="dimmed">
           You can make straight bets, {allowParlay ? 'parlay bets, ' : ''}or skip entirely — no bets required.

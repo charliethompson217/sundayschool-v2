@@ -10,15 +10,3 @@ export function isWeekNotYetOpen(meta: WeekMeta): boolean {
     !!meta.submission_opens_at && meta.submission_opens_at !== '' && new Date(meta.submission_opens_at) > new Date()
   );
 }
-
-export function formatKickoff(closesAt: string): string {
-  return new Date(closesAt).toLocaleString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  });
-}

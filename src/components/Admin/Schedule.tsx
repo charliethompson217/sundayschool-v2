@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import ScheduleWeekDetail from '@/components/Admin/ScheduleWeekDetail';
@@ -12,8 +13,12 @@ export default function Schedule() {
   const seasonType = searchParams.get('seasonType');
   const week = searchParams.get('week');
 
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [week]);
+
   if (year && seasonType && week) {
-    return <ScheduleWeekDetail year={year} seasonType={seasonType} week={week} />;
+    return <ScheduleWeekDetail key={`${year}/${seasonType}/${week}`} year={year} seasonType={seasonType} week={week} />;
   }
 
   return <ScheduleWeekList />;
