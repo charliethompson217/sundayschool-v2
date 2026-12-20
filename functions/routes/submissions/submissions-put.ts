@@ -6,6 +6,7 @@ import { InvalidPlayoffWager, scorePlayoffRound } from '@/types/playoff-scoring'
 import { getRegularSeasonGames } from '@/types/regular-season-schedule';
 import { updateRegularSeasonPicks } from '@/types/regular-season-submission';
 import { playoffBudgetMessages } from '@/types/results';
+import { SUBMISSION_GRACE_PERIOD_MS } from '@/types/submission-window';
 import { RegularSeasonPicksSubmissionSchema, PlayOffsPicksSubmissionSchema } from '@/types/submissions';
 import { getGamesByWeek } from '../../db/espn/reads';
 import {
@@ -33,7 +34,7 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
   if (meta.submission_opens_at && Date.now() < Date.parse(meta.submission_opens_at)) {
     return json(409, { error: 'Submission window has not opened yet', opens_at: meta.submission_opens_at });
   }
-  if (meta.kind === 'playoff' && Date.now() >= Date.parse(meta.submission_closes_at)) {
+  if (meta.kind === 'playoff' && Date.now() >= Date.parse(meta.submission_closes_at) + SUBMISSION_GRACE_PERIOD_MS) {
     return json(409, { error: 'Submission window has closed', closes_at: meta.submission_closes_at });
   }
 
@@ -57,7 +58,7 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
     }
     const [games, budget] = await Promise.all([getPlayoffRoundGames(meta), getPlayoffBudget(meta, user, Date.now())]);
     const closes = getPlayoffDeadline(meta, games);
-    if (Date.now() >= closes || games.some(({ score }) => score !== null)) {
+    if (Date.now() >= closes + SUBMISSION_GRACE_PERIOD_MS || games.some(({ score }) => score !== null)) {
       return json(409, { error: 'This playoff round has locked.' });
     }
     if (!Number.isFinite(closes) || !games.length || games.some(({ startsAt }) => !startsAt)) {

@@ -1,5 +1,20 @@
 import { useEffect, useState } from 'react';
 
+export function useFormOpenedAt() {
+  const [openedAt, setOpenedAt] = useState(Date.now);
+
+  useEffect(() => {
+    function handlePageShow(event: PageTransitionEvent) {
+      if (event.persisted) setOpenedAt(Date.now());
+    }
+
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
+
+  return openedAt;
+}
+
 export function useDeadlineClock(deadline: number) {
   const [tick, setTick] = useState(0);
 

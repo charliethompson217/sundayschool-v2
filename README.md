@@ -75,7 +75,7 @@ To open signup to anyone, leave **Allow new signups** on and turn off **Require 
 
 1. Open **Admin → Schedule**, select the season and week, and review the draft created from ESPN data.
 2. Configure which games count for Rank or File, add holiday tags where appropriate, and set the submission window. Publish the week to make it available in **Submit Picks**.
-3. Rank picks close at the earlier of the configured deadline and the first Rank kickoff. Each File pick remains open until its own kickoff, so players can still submit File picks after Rank closes.
+3. The Rank deadline is the earlier of the configured close time and the first Rank kickoff. Each File game has its own kickoff deadline. Players who open a form before its deadline and keep it open have up to 10 minutes after the deadline to submit. Picks remain private during that grace period.
 
 **Results** includes the Weekly Leaderboard, Season Leaderboard, Weekly Picks, and Playoffs views. The API recalculates scores from the published schedule, saved picks, and available finals whenever it serves results. Edits to past picks appear on refresh once DynamoDB's index reflects the update. Season standings apply missed Rank credit to gaps between a player's first and most recent recorded submissions.
 
@@ -85,7 +85,7 @@ To open signup to anyone, leave **Allow new signups** on and turn off **Require 
 2. In the Wild Card round, select any players who dropped out of the pool. Set a betting deadline no later than the first kickoff and publish the round to lock the matchups, spreads, and betting window.
 3. Players place straight bets in **Submit Picks → Playoffs**. Four-game parlays are available in the Wild Card and Divisional rounds. Opening Playoff Bucks come from the completed regular season, including the File multipliers. Each later round uses the balance after the preceding round is final.
 
-**Results → Playoffs** reveals straight bets at their games’ kickoffs and a parlay once all four legs have kicked off. The leaderboard shows each winner's share of the playoff pot after the Super Bowl.
+Players who open the playoff form before the betting deadline and keep it open have up to 10 minutes after the deadline to submit. **Results → Playoffs** reveals straight bets once their games have kicked off and the grace period has ended. Parlays also require all four legs to have kicked off. The leaderboard shows each winner's share of the playoff pot after the Super Bowl.
 
 ## Code and tests
 

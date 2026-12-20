@@ -1,4 +1,5 @@
 import { getRankDeadline, type RegularSeasonScheduledGame } from './regular-season-schedule';
+import { SUBMISSION_GRACE_PERIOD_MS } from './submission-window';
 import type { GamePick, RegularSeasonPicksSubmission } from './submissions';
 
 type SubmissionResult =
@@ -12,12 +13,12 @@ export function updateRegularSeasonPicks(
   submitted: RegularSeasonPicksSubmission,
   existing?: RegularSeasonPicksSubmission,
 ): SubmissionResult {
-  const rankOpen = now < getRankDeadline(games, deadline);
+  const rankOpen = now < getRankDeadline(games, deadline) + SUBMISSION_GRACE_PERIOD_MS;
   const rankGames = games.filter((game) => game.gameType === 'rank');
   const fileGames = new Map(games.filter((game) => game.gameType === 'file').map((game) => [game.gameId, game]));
   const openFileIds = new Set(
     [...fileGames.values()]
-      .filter((game) => game.startsAt !== null && now < Date.parse(game.startsAt))
+      .filter(({ startsAt }) => startsAt !== null && now < Date.parse(startsAt) + SUBMISSION_GRACE_PERIOD_MS)
       .map((game) => game.gameId),
   );
   const previousRank = existing?.rankedPicks ?? [];

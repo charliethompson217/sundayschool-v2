@@ -6,6 +6,7 @@ import { REGULAR_SEASON_WEEKS, WEEKLY_DUES, weeklyAwards } from '@/types/payouts
 import type { WeekMetaRecord, ScheduleGameRecord } from '@/types/schedules';
 import type { User } from '@/types/users';
 import type { EspnGameRecord } from '@/types/espn';
+import { SUBMISSION_GRACE_PERIOD_MS } from '@/types/submission-window';
 import type { PicksRecord } from '@/types/submissions';
 import { groupByWeek } from '../../db/client';
 import { getGamesByWeek, getGamesBySeason } from '../../db/espn/reads';
@@ -116,9 +117,18 @@ function scoreInputs(
         .map(({ id }) => id);
   const participantIds = new Set(participants);
   const hasStarted = (game: (typeof games)[number]) => game.winner !== null || now >= Date.parse(game.startsAt ?? '');
-  const rankVisible = now >= deadline && games.some((game) => game.gameType === 'rank' && hasStarted(game));
+  const rankVisible =
+    now >= deadline + SUBMISSION_GRACE_PERIOD_MS && games.some((game) => game.gameType === 'rank' && hasStarted(game));
   const visibleFileIds = new Set(
-    games.filter((game) => game.gameType === 'file' && hasStarted(game)).map((game) => game.gameId),
+    games
+      .filter(({ gameType, startsAt, winner }) => {
+        const kickoff = Date.parse(startsAt ?? '');
+        return (
+          gameType === 'file' &&
+          (Number.isFinite(kickoff) ? now >= kickoff + SUBMISSION_GRACE_PERIOD_MS : winner !== null)
+        );
+      })
+      .map(({ gameId }) => gameId),
   );
   const visible = [...picksByPlayer.values()].flatMap((record) => {
     if (record.kind !== 'regular' || !participantIds.has(record.userId)) return [];

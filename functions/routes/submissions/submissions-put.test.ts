@@ -180,6 +180,7 @@ describe('submissions-put handler', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     mockUser.isActive = true;
     mockUser.isPlayer = true;
     vi.clearAllMocks();
@@ -227,6 +228,22 @@ describe('submissions-put handler', () => {
       { kind: 'regular', picks: VALID_REGULAR_PICKS },
     );
     expect(res.statusCode).toBe(200);
+  });
+
+  it.each([
+    [0, 200],
+    [599_999, 200],
+    [600_000, 409],
+  ])('handles a Rank submission %i ms after close with status %i', async (elapsed, status) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.parse(CLOSED_META.submission_closes_at) + elapsed);
+    mockGetWeekMeta.mockResolvedValue(CLOSED_META);
+    const res = await invoke(
+      { year: '2024', seasonType: '2', week: '1' },
+      { kind: 'regular', picks: VALID_REGULAR_PICKS },
+    );
+    expect(res.statusCode).toBe(status);
+    expect(mockSaveUserPicks).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
   });
 
   it('returns 409 when submission_opens_at is in the future', async () => {
@@ -369,6 +386,26 @@ describe('submissions-put handler', () => {
     expect(late.statusCode).toBe(409);
   });
 
+  it('accepts File picks until ten minutes after that game kicks off', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const fileKickoff = Date.parse('2020-01-02T00:00:00.000Z');
+    mockGetWeekMeta.mockResolvedValue(CLOSED_META);
+    mockGetWeekGames.mockResolvedValue([{ game_id: 'NYG-PHI', include_in_file: true }]);
+    mockGetGamesByWeek.mockResolvedValue([
+      { game_id: 'NYG-PHI', away: 'NYG', home: 'PHI', start_time: new Date(fileKickoff).toISOString() },
+    ]);
+    const params = { year: '2024', seasonType: '2', week: '1' };
+    const submission = {
+      kind: 'regular',
+      picks: { rankedPicks: [], filedPicks: [{ gameId: 'NYG-PHI', winner: 'PHI' }] },
+    };
+    vi.setSystemTime(fileKickoff + 599_999);
+    expect((await invoke(params, submission)).statusCode).toBe(200);
+    vi.setSystemTime(fileKickoff + 600_000);
+    expect((await invoke(params, submission)).statusCode).toBe(409);
+    expect(mockSaveUserPicks).toHaveBeenCalledTimes(1);
+  });
+
   it('preserves Rank and locked File picks during a late File update, including on a write retry', async () => {
     mockGetWeekMeta.mockResolvedValue(CLOSED_META);
     mockGetWeekGames.mockResolvedValue([
@@ -490,6 +527,23 @@ describe('submissions-put handler', () => {
       );
       expect(res.statusCode).toBe(409);
       expect(mockSaveUserPicks).not.toHaveBeenCalled();
+    });
+
+    it.each(['published deadline', 'first kickoff'])('allows ten minutes of grace from the %s', async (deadline) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      if (deadline === 'published deadline') {
+        mockGetWeekMeta.mockResolvedValue({ ...CLOSED_META, kind: 'playoff' });
+      } else {
+        mockPlayoffGames.mockResolvedValue([{ ...game, startsAt: CLOSED_META.submission_closes_at }]);
+      }
+      const closesAt = Date.parse(CLOSED_META.submission_closes_at);
+      const params = { year: '2024', seasonType: '3', week: '1' };
+      const submission = { kind: 'playoff', picks: VALID_PLAYOFF_PICKS };
+      vi.setSystemTime(closesAt + 599_999);
+      expect((await invoke(params, submission)).statusCode).toBe(200);
+      vi.setSystemTime(closesAt + 600_000);
+      expect((await invoke(params, submission)).statusCode).toBe(409);
+      expect(mockSaveUserPicks).toHaveBeenCalledTimes(1);
     });
 
     it('rejects teams outside the locked matchup', async () => {

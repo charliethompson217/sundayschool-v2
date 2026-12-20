@@ -8,9 +8,11 @@ import {
   SeasonLeaderboardResponseSchema,
   WeeklyResultsResponseSchema,
 } from '@/types/results';
+import type { WeekMetaRecord } from '@/types/schedules';
 import { handler } from './results-get';
 import { handler as seasonHandler } from './season-results-get';
 import { handler as playoffHandler } from './playoff-results-get';
+import { getPublicRound } from './playoff-season';
 import { handler as potsHandler } from './pots-get';
 import { handler as budgetHandler } from '../submissions/playoff-budget-get';
 
@@ -217,6 +219,25 @@ describe('weekly results', () => {
           rankPoints: 0,
         },
       ],
+    });
+  });
+
+  it('keeps Rank and File picks private until their submission grace periods end', async () => {
+    const deadline = '2025-11-27T17:30:00Z';
+    mocks.getGamesByWeek.mockResolvedValue([
+      { game_id: 'sunday', start_time: deadline, away: 'KC', home: 'BAL' },
+      { game_id: 'thursday', start_time: deadline, away: 'GB', home: 'DET' },
+    ]);
+
+    vi.setSystemTime(new Date('2025-11-27T17:39:59.999Z'));
+    const before = WeeklyResultsResponseSchema.parse(JSON.parse((await getResults()).body ?? ''));
+    expect(before).toMatchObject({ rankVisible: false, players: [{ rankedPicks: [], filedPicks: [] }] });
+
+    vi.setSystemTime(new Date('2025-11-27T17:40:00Z'));
+    const after = WeeklyResultsResponseSchema.parse(JSON.parse((await getResults()).body ?? ''));
+    expect(after).toMatchObject({
+      rankVisible: true,
+      players: [{ rankedPicks: [{ gameId: 'sunday' }], filedPicks: [{ gameId: 'thursday' }] }],
     });
   });
 
@@ -465,13 +486,18 @@ describe('weekly results', () => {
 
 describe('playoff results and budgets', () => {
   const wildcard = {
+    pk: 'SEASON#2025#TYPE#3#WEEK#1',
+    sk: 'META',
+    gsi1pk: 'SEASON#2025#TYPE#3',
+    gsi1sk: 'WEEK#1#META',
     year: '2025',
     season_type: '3',
     week: '1',
     kind: 'playoff',
     is_published: true,
+    submission_opens_at: null,
     submission_closes_at: '2026-01-10T18:00:00Z',
-  };
+  } satisfies WeekMetaRecord;
 
   beforeEach(() => {
     mocks.getWeekMeta.mockResolvedValue(wildcard);
@@ -482,6 +508,26 @@ describe('playoff results and budgets', () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     Object.assign(mocks.viewer, { id: 'p1', isPlayer: true, isAdmin: false });
+  });
+
+  it('keeps playoff bets private until the grace period ends', async () => {
+    mocks.getWeekGames.mockResolvedValue([
+      { game_id: 'game', is_wagerable: true, home_spread: -3, wager_matchup: ['KC', 'BAL'] },
+    ]);
+    mocks.getGamesByWeek.mockResolvedValue([
+      { game_id: 'game', away: 'KC', home: 'BAL', start_time: wildcard.submission_closes_at },
+    ]);
+    const bet = { gameId: 'game', winner: 'BAL', amount: 25 };
+    mocks.getAllUsersWeekPicks.mockResolvedValue([
+      { kind: 'playoff', userId: 'p1', picks: { straightBets: [bet], parlayBet: null } },
+    ]);
+
+    const cutoff = Date.parse('2026-01-10T18:10:00Z');
+    const players = new Set(['p1']);
+    const before = await getPublicRound(wildcard, 1, cutoff - 1, players);
+    const after = await getPublicRound(wildcard, 1, cutoff, players);
+    expect(before.submissions.get('p1')?.straightBets).toEqual([]);
+    expect(after.submissions.get('p1')?.straightBets).toEqual([bet]);
   });
 
   it('keeps non-player regular and playoff picks out of opening balances and round results', async () => {

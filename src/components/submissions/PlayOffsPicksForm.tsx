@@ -27,11 +27,12 @@ import { useAuth } from '@/app/context/auth/useAuth';
 import { getPlayoffRules } from '@/types/playoff-schedule';
 import { playoffBudgetMessages } from '@/types/results';
 import type { WeekMeta } from '@/types/schedules';
+import { getFormSubmissionCutoff } from '@/types/submission-window';
 import type { PlayOffsPicksSubmission, PlayoffParlayLeg, PlayoffStraightBet } from '@/types/submissions';
 import { getTeamName, type TeamID } from '@/types/teams';
 
 import ChooseTeam from './ChooseTeam';
-import { useDeadlineClock } from './useDeadlineClock';
+import { useDeadlineClock, useFormOpenedAt } from './useDeadlineClock';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -184,21 +185,23 @@ type Props = {
   weekMeta: WeekMeta;
   onSubmit: (submission: PlayOffsPicksSubmission) => Promise<void>;
   existingSubmission?: PlayOffsPicksSubmission;
-  readOnly?: boolean;
 };
 
-export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, readOnly = false }: Props) {
+export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission }: Props) {
   const { user } = useAuth();
   const inactive = user?.isActive === false;
+  const openedAt = useFormOpenedAt();
+  const configuredDeadline = Date.parse(weekMeta.submission_closes_at);
   const schedule = useQuery({
     ...weekDetailQuery(weekMeta.year, weekMeta.season_type, weekMeta.week),
     select: weekDetailToPlayoffGames,
-    refetchInterval: readOnly || inactive ? false : 60_000,
+    refetchInterval: !inactive && Date.now() < getFormSubmissionCutoff(configuredDeadline, openedAt) ? 60_000 : false,
   });
-  const deadline = schedule.data?.deadline ?? Date.parse(weekMeta.submission_closes_at);
-  const open = Date.now() < deadline;
-  useDeadlineClock(open ? deadline : Infinity);
-  const locked = inactive || readOnly || !open || schedule.data?.hasScores === true;
+  const deadline = schedule.data?.deadline ?? configuredDeadline;
+  const cutoff = getFormSubmissionCutoff(deadline, openedAt);
+  const open = Date.now() < cutoff;
+  useDeadlineClock(open ? cutoff : Infinity);
+  const locked = inactive || !open || schedule.data?.hasScores === true;
   const budget = useQuery({
     ...playoffBudgetQuery(weekMeta.year, user?.id, weekMeta.week),
     enabled: user?.isActive === true && !locked && schedule.data?.hasConfirmedMatchups !== false,
@@ -219,13 +222,13 @@ export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, read
 
   return (
     <PlayOffsPicksFormInner
-      key={`${weekMeta.year}/${weekMeta.week}/${locked}`}
       weekMeta={weekMeta}
       draftKey={`playoff-picks:${user?.id}:${weekMeta.year}:${weekMeta.week}`}
       games={games}
       onSubmit={onSubmit}
       existingSubmission={existingSubmission}
       readOnly={locked}
+      cutoff={cutoff}
       inactive={inactive}
       playoffsBucks={balance}
     />
@@ -240,7 +243,8 @@ type InnerProps = {
   games: PlayoffWageableGame[];
   onSubmit: (submission: PlayOffsPicksSubmission) => Promise<void>;
   existingSubmission?: PlayOffsPicksSubmission;
-  readOnly?: boolean;
+  readOnly: boolean;
+  cutoff: number;
   inactive: boolean;
   playoffsBucks: number | null;
 };
@@ -285,7 +289,8 @@ function PlayOffsPicksFormInner({
   games,
   onSubmit,
   existingSubmission,
-  readOnly = false,
+  readOnly,
+  cutoff,
   inactive,
   playoffsBucks,
 }: InnerProps) {
@@ -390,7 +395,11 @@ function PlayOffsPicksFormInner({
   }
 
   async function handleConfirm() {
-    if (!pendingSubmission) return;
+    if (!pendingSubmission || isSubmitting) return;
+    if (Date.now() >= cutoff) {
+      setError('The submission window has closed.');
+      return;
+    }
     setIsSubmitting(true);
     setError(null);
     try {
@@ -411,9 +420,9 @@ function PlayOffsPicksFormInner({
 
   const roundLabel = getWeekLabel(weekMeta);
 
-  const reviewTotal = pendingSubmission
-    ? pendingSubmission.straightBets.reduce((s, b) => s + b.amount, 0) + (pendingSubmission.parlayBet?.amount ?? 0)
-    : totalBet;
+  const reviewSubmission = pendingSubmission ?? existingSubmission ?? { straightBets: [], parlayBet: null };
+  const reviewTotal =
+    reviewSubmission.straightBets.reduce((sum, bet) => sum + bet.amount, 0) + (reviewSubmission.parlayBet?.amount ?? 0);
 
   // ── Success ────────────────────────────────────────────────────────────────
 
@@ -434,8 +443,6 @@ function PlayOffsPicksFormInner({
   }
 
   // ── Review step ────────────────────────────────────────────────────────────
-
-  const reviewSubmission = pendingSubmission ?? existingSubmission ?? { straightBets: [], parlayBet: null };
 
   if (step === 'review') {
     const hasStraight = reviewSubmission.straightBets.length > 0;

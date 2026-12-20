@@ -6,6 +6,7 @@ import { playoffAwards } from '@/types/payouts';
 import { scoreRegularSeason } from '@/types/regular-season-scoring';
 import type { PlayoffBudgetResponse } from '@/types/results';
 import type { WeekMetaRecord } from '@/types/schedules';
+import { SUBMISSION_GRACE_PERIOD_MS } from '@/types/submission-window';
 import type { User } from '@/types/users';
 import { getGamesByWeek } from '../../db/espn/reads';
 import { getAllUsersWeekPicks, getUserSeasonPicks } from '../../db/picks/picks';
@@ -99,11 +100,12 @@ export async function getPublicRound(
     getPlayoffRoundGames(meta),
     getAllUsersWeekPicks(Resource.PicksTable.name, meta.year, meta.season_type, meta.week),
   ]);
-  const started = new Set(
-    games
-      .filter(({ startsAt, score }) => score || (startsAt && now >= Date.parse(startsAt)))
-      .map(({ gameId }) => gameId),
-  );
+  const started = new Set<string>();
+  if (now >= getPlayoffDeadline(meta, games) + SUBMISSION_GRACE_PERIOD_MS) {
+    for (const { gameId, startsAt, score } of games) {
+      if (score || (startsAt && now >= Date.parse(startsAt))) started.add(gameId);
+    }
+  }
   const submissions = new Map(
     records.flatMap((record) =>
       record.kind === 'playoff' && playerIds.has(record.userId)

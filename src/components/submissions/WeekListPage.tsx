@@ -32,7 +32,6 @@ interface WeekListPageProps<T> extends PicksNavigation {
     weekMeta: WeekMeta;
     onSubmit: (submission: T) => Promise<void>;
     existingSubmission: T | undefined;
-    readOnly: boolean;
   }) => ReactNode;
   isLoadingSubmissions: boolean;
   isErrorSubmissions: boolean;
@@ -176,13 +175,12 @@ export default function WeekListPage<T>({
         ) : isErrorSubmissions ? (
           <Alert color="red">Failed to load your {playoff ? 'bets' : 'picks'}.</Alert>
         ) : (
-          <Suspense key={selected.week} fallback={<Loader aria-label="Loading picks form" />}>
+          <Suspense key={`${user?.id}:${selected.week}`} fallback={<Loader aria-label="Loading picks form" />}>
             {renderForm({
               weekMeta: selected,
               onSubmit: (submission) =>
                 submitPicks(year, Number(selected.season_type), Number(selected.week), submission),
               existingSubmission: submissions[Number(selected.week)],
-              readOnly: inactive || selectedStatus === 'closed',
             })}
           </Suspense>
         )}

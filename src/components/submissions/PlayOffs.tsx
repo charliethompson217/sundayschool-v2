@@ -22,13 +22,8 @@ export default function PlayOffs({ year, week, weeks, listLink, weekLink }: Pick
       submitPicks={submitPicks}
       isLoadingSubmissions={isLoadingSubmissions}
       isErrorSubmissions={isErrorSubmissions}
-      renderForm={({ weekMeta, onSubmit, existingSubmission, readOnly }) => (
-        <PlayOffsPicksForm
-          weekMeta={weekMeta}
-          onSubmit={onSubmit}
-          existingSubmission={existingSubmission}
-          readOnly={readOnly}
-        />
+      renderForm={({ weekMeta, onSubmit, existingSubmission }) => (
+        <PlayOffsPicksForm weekMeta={weekMeta} onSubmit={onSubmit} existingSubmission={existingSubmission} />
       )}
     />
   );
