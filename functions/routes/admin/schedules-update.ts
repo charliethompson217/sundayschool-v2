@@ -36,6 +36,7 @@ export const handler = withAdmin(async (event: APIGatewayProxyEventV2) => {
   const { meta: metaInput, games: gamesInput } = validated.data;
 
   const metaItem = buildMetaItem(year, seasonType, week, metaInput);
+  if (existing.archived_scoring) metaItem.archived_scoring = existing.archived_scoring;
   const gameItems = gamesInput.map((g) => buildGameItem(year, seasonType, week, g));
 
   try {

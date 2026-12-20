@@ -1,14 +1,17 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   PlayoffResultsResponseSchema,
+  PotsResponseSchema,
   SeasonLeaderboardResponseSchema,
   WeeklyResultsResponseSchema,
 } from '@/types/results';
 import { handler } from './results-get';
 import { handler as seasonHandler } from './season-results-get';
 import { handler as playoffHandler } from './playoff-results-get';
+import { handler as potsHandler } from './pots-get';
 import { handler as budgetHandler } from '../submissions/playoff-budget-get';
 
 const mocks = vi.hoisted(() => ({
@@ -275,6 +278,178 @@ describe('weekly results', () => {
         'p1',
       ]);
     }
+  });
+
+  it('counts dues and awards missed Rank credit based on activity at the deadline', async () => {
+    vi.setSystemTime(new Date('2025-11-30T22:00:00Z'));
+    mocks.getGamesByWeek.mockResolvedValue([
+      { game_id: 'sunday', away: 'KC', home: 'BAL', completed: true, winner: 'home' },
+    ]);
+    mocks.getAllUsers.mockResolvedValue([
+      { id: 'p1', username: 'Player', isPlayer: true, isActive: true },
+      {
+        id: 'missed',
+        username: 'Missed',
+        isPlayer: true,
+        isActive: false,
+        activityChanges: [{ at: '2025-11-28T18:00:00Z', isActive: false }],
+      },
+      {
+        id: 'inactive',
+        username: 'Inactive',
+        isPlayer: true,
+        isActive: true,
+        activityChanges: [{ at: '2025-11-28T18:00:00Z', isActive: true }],
+      },
+      { id: 'late', username: 'Late signup', isPlayer: true, isActive: true, createdAt: '2025-11-28T18:00:00Z' },
+      { id: 'test', username: 'Test account', isPlayer: false, isActive: true },
+    ]);
+    const response = await getResults();
+    expect(WeeklyResultsResponseSchema.parse(JSON.parse(response.body ?? ''))).toMatchObject({
+      players: [
+        { playerId: 'p1', rankPoints: 41, payout: 8.45 },
+        { playerId: 'missed', missedRank: true, missedRankCredit: 41, place: null, payout: 0 },
+      ],
+    });
+  });
+
+  it('projects remaining weeks from active players and keeps past dues from players who dropped out', async () => {
+    vi.setSystemTime(new Date('2025-09-10T18:00:00Z'));
+    const first = {
+      year: '2025',
+      season_type: '2',
+      week: '1',
+      is_published: true,
+      submission_closes_at: '2025-09-07T17:00:00Z',
+    };
+    mockSeasonReads(['1']);
+    mocks.listSeasonWeekMetas.mockResolvedValue([
+      first,
+      { ...first, week: '2', submission_closes_at: '2025-09-14T17:00:00Z' },
+      { ...first, week: '18', is_published: false, submission_closes_at: '2026-01-04T18:00:00Z' },
+    ]);
+    mocks.getWeekGames.mockResolvedValue([]);
+    mocks.getGamesByWeek.mockResolvedValue([]);
+    mocks.getAllUsersWeekPicks.mockResolvedValue([]);
+    mocks.getAllUsers.mockResolvedValue([
+      { id: 'p1', isPlayer: true, isActive: true },
+      {
+        id: 'dropped',
+        isPlayer: true,
+        isActive: false,
+        activityChanges: [{ at: '2025-09-08T17:00:00Z', isActive: false }],
+      },
+      { id: 'test', isPlayer: false, isActive: true },
+    ]);
+
+    const response = (await potsHandler(
+      makeEvent('/pots/2025', { year: '2025' }),
+    )) as APIGatewayProxyStructuredResultV2;
+    expect(PotsResponseSchema.parse(JSON.parse(response.body ?? ''))).toEqual({
+      weekly: { week: '2', projected: true, total: 6.5, first: 4.23, second: 1.62, third: 0.65 },
+      playoff: { amount: 28.5, projected: true },
+    });
+  });
+
+  it('returns the archived 2025 dollar amounts and credits completely missed weeks without account rows', async () => {
+    vi.setSystemTime(new Date('2026-02-18T18:00:00Z'));
+    const fixture = JSON.parse(
+      readFileSync(new URL('../../../tests/fixtures/2025-season.json', import.meta.url), 'utf8'),
+    ) as {
+      weeks: {
+        week: number;
+        participants: string[];
+        dues: number;
+        weeklyAwards: { playerId: string; amount: number }[];
+        games: {
+          gameId: string;
+          matchup: [string, string];
+          winner: string;
+          gameType: string;
+          holiday: string | null;
+        }[];
+        players: { playerId: string; picks: { rankedPicks: unknown[]; filedPicks: unknown[] } }[];
+      }[];
+      season: {
+        playerId: string;
+        rankPoints: number;
+        weeklyPayout: number;
+        seasonPayout: number;
+        playoffPayout: number;
+        totalPayout: number;
+      }[];
+    };
+    const metas = fixture.weeks.map(({ week, participants, dues, weeklyAwards }) => ({
+      year: '2025',
+      season_type: '2',
+      week: String(week),
+      is_published: true,
+      submission_closes_at: '2026-01-04T18:00:00Z',
+      archived_scoring: {
+        participants: participants.map((playerId) => ({ playerId, username: playerId })),
+        dues,
+        weeklyAwards,
+        ...(week === 18 && {
+          seasonAwards: fixture.season.map(({ playerId, seasonPayout }) => ({ playerId, amount: seasonPayout })),
+          playoffAwards: fixture.season.map(({ playerId, playoffPayout }) => ({ playerId, amount: playoffPayout })),
+        }),
+      },
+    }));
+    const weekFixture = (week: string) => fixture.weeks[Number(week) - 1];
+    mockSeasonReads(metas.map(({ week }) => week));
+    mocks.getAllUsers.mockResolvedValue([]);
+    mocks.listSeasonWeekMetas.mockResolvedValue(metas);
+    mocks.getWeekMeta.mockResolvedValue(metas[11]);
+    mocks.getWeekGames.mockImplementation(async (_table, _year, _type, week) =>
+      weekFixture(week).games.map(({ gameId, gameType, holiday }) => ({
+        game_id: gameId,
+        include_in_rank: gameType === 'rank',
+        include_in_file: gameType === 'file',
+        special_tag: holiday,
+      })),
+    );
+    mocks.getGamesByWeek.mockImplementation(async (_table, _year, _type, week) =>
+      weekFixture(week).games.map(({ gameId, matchup: [away, home], winner }) => ({
+        game_id: gameId,
+        away,
+        home,
+        completed: true,
+        winner: winner === 'TIE' ? 'tie' : winner === home ? 'home' : 'away',
+      })),
+    );
+    mocks.getAllUsersWeekPicks.mockImplementation(async (_table, _year, _type, week) =>
+      weekFixture(week)
+        .players.filter(({ picks }) => picks.rankedPicks.length || picks.filedPicks.length)
+        .map(({ playerId, picks }) => ({ userId: playerId, archived_username: playerId, kind: 'regular', picks })),
+    );
+    const weekly = (await handler(
+      makeEvent('/results/2025/12', { year: '2025', week: '12' }),
+    )) as APIGatewayProxyStructuredResultV2;
+    const weekResults = WeeklyResultsResponseSchema.parse(JSON.parse(weekly.body ?? ''));
+    expect(weekResults.players).toHaveLength(21);
+    expect(weekResults.players.find(({ playerId }) => playerId === 'p6')).toMatchObject({
+      missedRank: true,
+      missedRankCredit: 43,
+      payout: 0,
+    });
+
+    const response = await getResults(true);
+    const season = SeasonLeaderboardResponseSchema.parse(JSON.parse(response.body ?? ''));
+    for (const expected of fixture.season) {
+      expect(season.players.find(({ playerId }) => playerId === expected.playerId)).toMatchObject({
+        rankPoints: expected.rankPoints,
+        weeklyPayout: expect.closeTo(expected.weeklyPayout, 6),
+        seasonPayout: expected.seasonPayout,
+        playoffPayout: expected.playoffPayout,
+        totalPayout: expect.closeTo(expected.totalPayout, 6),
+      });
+    }
+    expect(season.players.reduce((total, row) => total + row.totalPayout, 0)).toBeCloseTo(3800, 6);
+    const pots = (await potsHandler(makeEvent('/pots/2025', { year: '2025' }))) as APIGatewayProxyStructuredResultV2;
+    expect(PotsResponseSchema.parse(JSON.parse(pots.body ?? ''))).toEqual({
+      weekly: { week: '18', projected: false, total: 136.5, first: 88.73, second: 34.12, third: 13.65 },
+      playoff: { amount: 570, projected: false },
+    });
   });
 });
 

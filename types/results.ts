@@ -36,10 +36,27 @@ const WeeklyScoreSchema = z.object({
 });
 export type WeeklyScore = z.infer<typeof WeeklyScoreSchema>;
 
+const PayoutSchema = z.number().nonnegative();
+
+export const PotsResponseSchema = z.object({
+  weekly: z
+    .object({
+      week: z.string(),
+      projected: z.boolean(),
+      total: PayoutSchema,
+      first: PayoutSchema,
+      second: PayoutSchema,
+      third: PayoutSchema,
+    })
+    .nullable(),
+  playoff: z.object({ amount: PayoutSchema, projected: z.boolean() }),
+});
+export type PotsResponse = z.infer<typeof PotsResponseSchema>;
+
 export const WeeklyResultsResponseSchema = z.object({
   rankComplete: z.boolean(),
   rankVisible: z.boolean(),
-  players: z.array(WeeklyScoreSchema.extend({ name: z.string() })),
+  players: z.array(WeeklyScoreSchema.extend({ name: z.string(), payout: PayoutSchema.nullable() })),
 });
 export type WeeklyResultsResponse = z.infer<typeof WeeklyResultsResponseSchema>;
 
@@ -54,7 +71,16 @@ const SeasonScoreSchema = z.object({
 export type SeasonScore = z.infer<typeof SeasonScoreSchema>;
 
 export const SeasonLeaderboardResponseSchema = z.object({
-  players: z.array(SeasonScoreSchema.extend({ name: z.string(), place: z.number().int().positive() })),
+  players: z.array(
+    SeasonScoreSchema.extend({
+      name: z.string(),
+      place: z.number().int().positive(),
+      weeklyPayout: PayoutSchema,
+      seasonPayout: PayoutSchema.nullable(),
+      playoffPayout: PayoutSchema.nullable(),
+      totalPayout: PayoutSchema,
+    }),
+  ),
 });
 export type SeasonLeaderboardResponse = z.infer<typeof SeasonLeaderboardResponseSchema>;
 
@@ -101,6 +127,7 @@ export const PlayoffResultsResponseSchema = z.object({
       balance: z.number().int().nonnegative(),
       place: z.number().int().positive(),
       potShare: z.number().min(0).max(1).nullable(),
+      payout: PayoutSchema.nullable(),
     }),
   ),
 });

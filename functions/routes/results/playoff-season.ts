@@ -1,15 +1,24 @@
 import { Resource } from 'sst';
 
-import { getPlayoffGames, getPlayoffRoundNumber, getPlayoffRules } from '@/types/playoff-schedule';
+import { getPlayoffDeadline, getPlayoffGames, getPlayoffRoundNumber, getPlayoffRules } from '@/types/playoff-schedule';
 import { getVisiblePlayoffPicks, scorePlayoffs } from '@/types/playoff-scoring';
-import { scoreSeasonFromSubmissions } from '@/types/regular-season-scoring';
+import { playoffAwards } from '@/types/payouts';
+import { scoreRegularSeason } from '@/types/regular-season-scoring';
 import type { PlayoffBudgetResponse } from '@/types/results';
 import type { WeekMetaRecord } from '@/types/schedules';
 import type { User } from '@/types/users';
 import { getGamesByWeek } from '../../db/espn/reads';
 import { getAllUsersWeekPicks, getUserSeasonPicks } from '../../db/picks/picks';
 import { getWeekGames, listSeasonWeekMetas } from '../../db/schedules/schedules';
-import { getSeasonScoringInputs, isResultsWeekAvailable } from './weekly-scoring';
+import {
+  getSeasonScoringInputs,
+  getWeekDues,
+  isRegularSeasonFinal,
+  isResultsWeekAvailable,
+  scoreWeek,
+  wasActiveAt,
+  type SeasonScoringInputs,
+} from './weekly-scoring';
 
 export async function getPublishedPlayoffRounds(year: string) {
   const weeks = await listSeasonWeekMetas(Resource.SchedulesTable.name, year, '3');
@@ -26,14 +35,49 @@ export async function getPlayoffOpeningBalances(year: string, now: number, wildc
     .filter((week) => isResultsWeekAvailable(week, now))
     .sort((a, b) => Number(a.week) - Number(b.week));
   if (weeks.length !== 18 || weeks.some((week, index) => Number(week.week) !== index + 1)) return null;
-  const { inputs, roster } = await getSeasonScoringInputs(year, weeks, now);
-  if (inputs.some(({ games }) => !games.length || games.some((game) => game.winner === null))) return null;
-  const scores = scoreSeasonFromSubmissions(inputs, new Set(wildcard.playoff_excluded_player_ids));
+  const season = await getSeasonScoringInputs(year, weeks, now);
+  return isRegularSeasonFinal(season.inputs) ? buildPlayoffOpening(season, wildcard) : null;
+}
+
+export function buildPlayoffOpening({ inputs, roster }: SeasonScoringInputs, wildcard: WeekMetaRecord) {
+  const closingWeek = inputs.at(-1);
+  const excluded = new Set(wildcard.playoff_excluded_player_ids);
+  const eligible = (closingWeek?.participants ?? []).filter((id) => !excluded.has(id));
+  const scores = scoreRegularSeason(inputs.map(scoreWeek), eligible);
   return {
     balances: new Map(scores.map((row) => [row.playerId, row.openingPlayoffBucks])),
     names: new Map(inputs.flatMap((week) => week.archivedNames)),
     roster,
+    dues: inputs.reduce((total, week) => total + getWeekDues(week), 0),
+    archivedAwards: closingWeek?.meta.archived_scoring?.playoffAwards,
   };
+}
+
+export async function getPlayoffStandings(
+  opening: ReturnType<typeof buildPlayoffOpening>,
+  rounds: Awaited<ReturnType<typeof getPublishedPlayoffRounds>>,
+  now: number,
+) {
+  const playerIds = new Set(opening.balances.keys());
+  const inputs = await Promise.all(rounds.map(({ meta, number }) => getPublicRound(meta, number, now, playerIds)));
+  const history = scorePlayoffs(opening.balances, inputs);
+  let leaders: string[] = [];
+  const superBowl = rounds.findIndex(({ number }) => number === 4);
+  if (history.final && superBowl !== -1) {
+    const deadline = getPlayoffDeadline(rounds[superBowl].meta, inputs[superBowl].games);
+    const eligible = [...history.balances].filter(([id]) => {
+      const user = opening.roster.get(id);
+      return !user || wasActiveAt(user, deadline, true);
+    });
+    const maximum = Math.max(...eligible.map(([, balance]) => balance));
+    leaders = eligible.filter(([, balance]) => balance === maximum).map(([id]) => id);
+  }
+  const awards = opening.archivedAwards
+    ? new Map(opening.archivedAwards.map(({ playerId, amount }) => [playerId, amount]))
+    : history.final
+      ? playoffAwards(leaders, opening.dues)
+      : null;
+  return { history, inputs, awards, leaders };
 }
 
 export async function getPlayoffRoundGames(meta: WeekMetaRecord) {

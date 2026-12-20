@@ -36,5 +36,6 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
   }));
 
   if (!user.isAdmin) delete meta.playoff_excluded_player_ids;
-  return json(200, { meta, games });
+  const { archived_scoring: _, ...publicMeta } = meta;
+  return json(200, { meta: publicMeta, games });
 });

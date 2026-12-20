@@ -9,6 +9,7 @@ import { MatchupSchema } from '../types/teams.ts';
 
 const PlayerSchema = z.object({ username: z.string().min(1), name: z.string() });
 const GameSchema = z.object({ gameId: z.string(), matchup: MatchupSchema });
+const AwardsSchema = z.array(PlayerSchema.extend({ amount: z.number().nonnegative() }));
 
 export const WorkbookDataSchema = z.object({
   year: z.string().regex(/^\d{4}$/),
@@ -22,6 +23,9 @@ export const WorkbookDataSchema = z.object({
         }),
       ),
       players: z.array(PlayerSchema.extend({ picks: RegularSeasonPicksSubmissionSchema })),
+      roster: z.array(PlayerSchema),
+      dues: z.number().nonnegative().optional(),
+      weeklyAwards: AwardsSchema.optional(),
     }),
   ),
   playoffRounds: z.array(
@@ -32,5 +36,7 @@ export const WorkbookDataSchema = z.object({
       players: z.array(PlayerSchema.extend({ picks: PlayOffsPicksSubmissionSchema })),
     }),
   ),
+  seasonAwards: AwardsSchema.optional(),
+  playoffAwards: AwardsSchema.optional(),
 });
 export type WorkbookData = z.infer<typeof WorkbookDataSchema>;

@@ -3,8 +3,13 @@ import type { ReactNode } from 'react';
 import { Badge, Group, Paper, Stack, Table, Text } from '@mantine/core';
 
 import type { SeasonLeaderboardResponse, WeeklyResultsResponse } from '@/types/results';
+import { formatDollars } from '@/components/shared/formatDollars';
 
 const numberFormat = new Intl.NumberFormat('en-US');
+
+export function Payout({ amount }: { amount: number | null }) {
+  return amount === null ? '—' : formatDollars(amount);
+}
 
 export function StandingsTable({
   label,
@@ -56,7 +61,7 @@ export function WeeklyLeaderboard({ results }: { results: WeeklyResultsResponse 
       </Group>
       <StandingsTable
         label="Weekly leaderboard"
-        columns={['Place', 'Player', 'Rank points', 'Rank wins', 'File wins', 'Playoff Bucks']}
+        columns={['Place', 'Player', 'Rank points', 'Rank wins', 'File wins', 'Playoff Bucks', 'Payout']}
       >
         {players.map((player) => (
           <Table.Tr key={player.playerId}>
@@ -91,6 +96,9 @@ export function WeeklyLeaderboard({ results }: { results: WeeklyResultsResponse 
             <Table.Td ta="right">{player.missedRank ? '—' : player.rankWins}</Table.Td>
             <Table.Td ta="right">{player.fileWins}</Table.Td>
             <Table.Td ta="right">{numberFormat.format(player.playoffBucks)}</Table.Td>
+            <Table.Td ta="right">
+              <Payout amount={player.payout} />
+            </Table.Td>
           </Table.Tr>
         ))}
       </StandingsTable>
@@ -103,7 +111,18 @@ export function SeasonLeaderboard({ results }: { results: SeasonLeaderboardRespo
     <Stack gap="sm">
       <StandingsTable
         label="Season leaderboard"
-        columns={['Place', 'Player', 'Rank points', 'File wins', 'File multiplier', 'Starting Playoff Bucks']}
+        columns={[
+          'Place',
+          'Player',
+          'Rank points',
+          'File wins',
+          'File multiplier',
+          'Starting Playoff Bucks',
+          'Weekly winnings',
+          'Season pot',
+          'Playoff pot',
+          'Total payout',
+        ]}
       >
         {results.players.map((player) => (
           <Table.Tr key={player.playerId}>
@@ -121,12 +140,21 @@ export function SeasonLeaderboard({ results }: { results: SeasonLeaderboardRespo
               {player.fileMultiplier}×
             </Table.Td>
             <Table.Td ta="right">{numberFormat.format(player.openingPlayoffBucks)}</Table.Td>
+            <Table.Td ta="right">
+              <Payout amount={player.weeklyPayout} />
+            </Table.Td>
+            <Table.Td ta="right">
+              <Payout amount={player.seasonPayout} />
+            </Table.Td>
+            <Table.Td ta="right">
+              <Payout amount={player.playoffPayout} />
+            </Table.Td>
+            <Table.Td ta="right" fw={700}>
+              <Payout amount={player.totalPayout} />
+            </Table.Td>
           </Table.Tr>
         ))}
       </StandingsTable>
-      <Text size="xs" c="dimmed">
-        Missed-week credit applies to gaps between a player’s first and latest recorded submissions.
-      </Text>
     </Stack>
   );
 }

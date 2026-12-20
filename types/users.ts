@@ -12,6 +12,7 @@ export const UserSchema = z.object({
   isAdmin: z.boolean().default(false),
   isSystemAdmin: z.boolean().default(false),
   isActive: z.boolean().default(true),
+  activityChanges: z.array(z.object({ at: z.iso.datetime(), isActive: z.boolean() })).optional(),
   isVerified: z.boolean().default(false),
   isPlayer: z.boolean().default(true),
 });

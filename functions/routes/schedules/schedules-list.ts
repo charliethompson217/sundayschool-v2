@@ -56,5 +56,5 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
         : week;
     });
   }
-  return json(200, { weeks, count: weeks.length });
+  return json(200, { weeks: weeks.map(({ archived_scoring: _, ...week }) => week), count: weeks.length });
 });

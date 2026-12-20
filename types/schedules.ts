@@ -97,9 +97,22 @@ const WeekMetaApiKeySchema = z.object({
   gsi1sk: z.string().optional(),
 });
 
+const ArchivedAwardSchema = z.object({
+  playerId: z.string(),
+  amount: z.number().nonnegative(),
+});
+const ArchivedWeekScoringSchema = z.object({
+  participants: z.array(z.object({ playerId: z.string(), username: z.string() })),
+  dues: z.number().nonnegative().optional(),
+  weeklyAwards: z.array(ArchivedAwardSchema).optional(),
+  seasonAwards: z.array(ArchivedAwardSchema).optional(),
+  playoffAwards: z.array(ArchivedAwardSchema).optional(),
+});
+
 /** Stored DynamoDB META item (GSI keys always present). */
 export const WeekMetaRecordSchema = WeekMetaDynamoKeySchema.merge(WeekMetaPayloadSchema).extend({
   playoff_config_version: z.string().optional(),
+  archived_scoring: ArchivedWeekScoringSchema.optional(),
 });
 export type WeekMetaRecord = z.infer<typeof WeekMetaRecordSchema>;
 

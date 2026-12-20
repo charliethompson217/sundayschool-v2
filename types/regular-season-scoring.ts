@@ -135,35 +135,3 @@ export function scoreRegularSeason(
     })
     .sort((a, b) => b.rankPoints - a.rankPoints);
 }
-
-interface WeekScoringInputs {
-  games: readonly RegularSeasonScoringGame[];
-  submissions: RegularSeasonAllUsersSubmissions;
-}
-
-/** With submissions as the only roster, credit missed Rank weeks between known appearances. */
-export function scoreSeasonFromSubmissions(
-  weeks: readonly WeekScoringInputs[],
-  excludedPlayers: ReadonlySet<string> = new Set(),
-): SeasonScore[] {
-  const participation = new Map<string, { first: number; last: number }>();
-  weeks.forEach(({ submissions }, index) => {
-    for (const playerId of Object.keys(submissions)) {
-      const span = participation.get(playerId);
-      if (span) span.last = index;
-      else participation.set(playerId, { first: index, last: index });
-    }
-  });
-  const scores = weeks.map(({ games, submissions }, index) => {
-    const roster = [...participation].filter(([, span]) => span.first <= index && index <= span.last);
-    return scoreRegularSeasonWeek(
-      games,
-      submissions,
-      roster.map(([playerId]) => playerId),
-    );
-  });
-  return scoreRegularSeason(
-    scores,
-    [...participation.keys()].filter((playerId) => !excludedPlayers.has(playerId)),
-  );
-}

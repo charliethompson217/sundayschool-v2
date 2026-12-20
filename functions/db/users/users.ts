@@ -75,14 +75,25 @@ export async function setAdmin(tableName: string, id: string, isAdmin: boolean) 
 }
 
 export async function setPlayerActive(tableName: string, id: string, isActive: boolean) {
+  const at = new Date().toISOString();
   try {
     const result = await getDocClient().send(
       new UpdateCommand({
         TableName: tableName,
         Key: buildUserKey(id),
-        ConditionExpression: 'attribute_exists(pk) AND (attribute_not_exists(isPlayer) OR isPlayer = :player)',
-        UpdateExpression: 'SET isActive = :active, updatedAt = :now',
-        ExpressionAttributeValues: { ':player': true, ':active': isActive, ':now': new Date().toISOString() },
+        ConditionExpression:
+          'attribute_exists(pk) AND (attribute_not_exists(isPlayer) OR isPlayer = :player) AND ' +
+          '(isActive = :previous OR (attribute_not_exists(isActive) AND :previous = :player))',
+        UpdateExpression:
+          'SET isActive = :active, updatedAt = :now, activityChanges = list_append(if_not_exists(activityChanges, :empty), :change)',
+        ExpressionAttributeValues: {
+          ':player': true,
+          ':active': isActive,
+          ':previous': !isActive,
+          ':now': at,
+          ':empty': [],
+          ':change': [{ at, isActive }],
+        },
         ReturnValues: 'ALL_NEW',
         ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
       }),
@@ -90,7 +101,10 @@ export async function setPlayerActive(tableName: string, id: string, isActive: b
     return { status: 'updated', user: UserSchema.parse(result.Attributes) } as const;
   } catch (error) {
     if (error instanceof ConditionalCheckFailedException) {
-      return error.Item ? ({ status: 'not-player' } as const) : ({ status: 'not-found' } as const);
+      if (!error.Item) return { status: 'not-found' } as const;
+      if (error.Item.isPlayer?.BOOL === false) return { status: 'not-player' } as const;
+      const user = await getUserById(tableName, id);
+      return user ? ({ status: 'updated', user } as const) : ({ status: 'not-found' } as const);
     }
     throw error;
   }

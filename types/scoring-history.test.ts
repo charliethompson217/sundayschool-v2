@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { getVisiblePlayoffPicks, scorePlayoffRound, scorePlayoffs, type PlayoffRoundInput } from './playoff-scoring';
-import { scoreRegularSeason, scoreRegularSeasonWeek, scoreSeasonFromSubmissions } from './regular-season-scoring';
+import { playoffAwards, seasonAwards, weeklyAwards } from './payouts';
+import { scoreRegularSeason, scoreRegularSeasonWeek } from './regular-season-scoring';
 import { RegularSeasonScoringGameSchema } from './results';
 import { PlayOffsPicksSubmissionSchema, RegularSeasonPicksSubmissionSchema } from './submissions';
 import { MatchupSchema } from './teams';
@@ -100,23 +101,6 @@ describe('2025–26 workbook parity', () => {
     for (const expected of fixture.season) expect(byId.get(expected.playerId), expected.playerId).toEqual(expected);
   });
 
-  it('recreates the season standings from imported submissions, including missed weeks between appearances', () => {
-    const totals = scoreSeasonFromSubmissions(
-      fixture.weeks.map(({ games, players }) => ({
-        games,
-        submissions: Object.fromEntries(
-          players
-            .filter(({ picks }) => picks.rankedPicks.length || picks.filedPicks.length)
-            .map(({ playerId, picks }) => [playerId, picks]),
-        ),
-      })),
-    );
-    const byId = new Map(totals.map((row) => [row.playerId, row]));
-    for (const expected of fixture.season) expect(byId.get(expected.playerId), expected.playerId).toEqual(expected);
-    const onlyWeekOne = fixture.weeks[0].players.find(({ playerId }) => playerId === 'p22');
-    expect(byId.get('p22')?.rankPoints).toBe(onlyWeekOne?.expected.rankPoints);
-  });
-
   it('carries playoff balances across the three archived rounds', () => {
     const totals = scoreRegularSeason(
       fixture.weeks.map(scoreWeek),
@@ -155,6 +139,34 @@ describe('2025–26 workbook parity', () => {
 });
 
 describe('scoring rules beyond the archive', () => {
+  it('pulls up weekly prizes for ties and preserves the full pot when splitting cents', () => {
+    const scores = scoreWeek(fixture.weeks[17]);
+    const winners = scores.players.filter(({ place }) => place === 1);
+    const runnersUp = scores.players.filter(({ place }) => place === 3);
+    const awards = weeklyAwards(scores.players, 210);
+    expect(winners.map(({ playerId }) => awards.get(playerId)).sort()).toEqual([61.42, 61.43]);
+    expect(runnersUp.map(({ playerId }) => awards.get(playerId)).sort()).toEqual([6.82, 6.83]);
+    expect([...awards.values()].reduce((sum, amount) => sum + amount, 0)).toBeCloseTo(136.5);
+  });
+
+  it('requires ten full-season players for the runner-up prize and excludes players who dropped out', () => {
+    const [dropped, first, second] = [...fixture.season].sort((a, b) => b.rankPoints - a.rankPoints);
+    const eligible = new Set([first.playerId, second.playerId]);
+    expect(seasonAwards([dropped, first, second], eligible, 9, 3800)).toEqual(new Map([[first.playerId, 760]]));
+    expect(seasonAwards([dropped, first, second], eligible, 10, 3800)).toEqual(
+      new Map([
+        [first.playerId, 580],
+        [second.playerId, 180],
+      ]),
+    );
+    expect(playoffAwards([first.playerId, second.playerId], 3800)).toEqual(
+      new Map([
+        [first.playerId, 285],
+        [second.playerId, 285],
+      ]),
+    );
+  });
+
   it('awards the cross-holiday bonus once and gives tied File leaders the same multiplier', () => {
     const weeks = (['thanksgiving', 'christmas'] as const).map((holiday) => {
       const games = Array.from({ length: 3 }, (_, index) =>

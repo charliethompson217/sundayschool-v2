@@ -1,11 +1,10 @@
 import { Resource } from 'sst';
 
-import { scoreRegularSeasonWeek } from '@/types/regular-season-scoring';
 import type { WeeklyResultsResponse } from '@/types/results';
 import { getWeekMeta } from '../../db/schedules/schedules';
 import { withAuth } from '../../utils/auth/cognito-auth';
 import { json, parsePathParams } from '../../utils/http';
-import { getWeeklyScoringInputs, isResultsWeekAvailable } from './weekly-scoring';
+import { getWeeklyAwards, getWeeklyScoringInputs, isResultsWeekAvailable, scoreWeek } from './weekly-scoring';
 
 export const handler = withAuth(async (event, user) => {
   if (!user.isPlayer && !user.isAdmin) return json(403, { error: 'Results are available to pool members' });
@@ -18,8 +17,10 @@ export const handler = withAuth(async (event, user) => {
     return json(404, { error: 'Results are not available for this week' });
   }
 
-  const { games, submissions, rankVisible, archivedNames, roster } = await getWeeklyScoringInputs(meta, now);
-  const scores = scoreRegularSeasonWeek(games, submissions);
+  const input = await getWeeklyScoringInputs(meta, now);
+  const { rankVisible, archivedNames, roster } = input;
+  const scores = scoreWeek(input);
+  const awards = getWeeklyAwards(input, scores);
   const names = new Map(archivedNames);
   return json(200, {
     rankComplete: scores.rankComplete,
@@ -27,6 +28,7 @@ export const handler = withAuth(async (event, user) => {
     players: scores.players.map((player) => ({
       ...player,
       name: names.get(player.playerId) ?? roster.get(player.playerId)?.username ?? player.playerId,
+      payout: awards ? (awards.get(player.playerId) ?? 0) : null,
     })),
   } satisfies WeeklyResultsResponse);
 });

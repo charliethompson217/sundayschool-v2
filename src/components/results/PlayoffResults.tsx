@@ -3,7 +3,7 @@ import { Accordion, Alert, Badge, Group, Paper, Stack, Table, Text, Title } from
 import PeriodPicker from '@/components/shared/PeriodPicker';
 import type { PlayoffResultsResponse } from '@/types/results';
 import { getTeamName, type TeamID } from '@/types/teams';
-import { StandingsTable } from './Leaderboards';
+import { Payout, StandingsTable } from './Leaderboards';
 
 const bucks = new Intl.NumberFormat('en-US');
 const share = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 4 });
@@ -115,6 +115,7 @@ export function PlayoffResults({
     return <Text c="dimmed">Playoff standings will be available once all 18 regular-season weeks are final.</Text>;
   }
   const final = results.status === 'final';
+  const hasPayouts = results.players.some(({ payout }) => payout !== null);
   return (
     <Stack gap="lg">
       <Group justify="space-between">
@@ -135,7 +136,14 @@ export function PlayoffResults({
       ) : (
         <StandingsTable
           label="Playoff leaderboard"
-          columns={['Place', 'Player', 'Starting Bucks', 'Playoff Bucks', ...(final ? ['Playoff Pot Share'] : [])]}
+          columns={[
+            'Place',
+            'Player',
+            'Starting Bucks',
+            'Playoff Bucks',
+            ...(final ? ['Playoff Pot Share'] : []),
+            ...(hasPayouts ? ['Payout'] : []),
+          ]}
         >
           {results.players.map((player) => (
             <Table.Tr key={player.playerId}>
@@ -148,6 +156,11 @@ export function PlayoffResults({
                 {bucks.format(player.balance)}
               </Table.Td>
               {final && <Table.Td ta="right">{player.potShare ? share.format(player.potShare) : '—'}</Table.Td>}
+              {hasPayouts && (
+                <Table.Td ta="right">
+                  <Payout amount={player.payout} />
+                </Table.Td>
+              )}
             </Table.Tr>
           ))}
         </StandingsTable>

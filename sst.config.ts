@@ -247,6 +247,11 @@ export default $config({
       link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
     });
 
+    userApi.route('GET /pots/{year}', {
+      handler: 'functions/routes/results/pots-get.handler',
+      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+    });
+
     userApi.route('GET /playoffs/{year}', {
       handler: 'functions/routes/results/playoff-results-get.handler',
       link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],

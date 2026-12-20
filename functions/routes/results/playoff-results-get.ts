@@ -1,8 +1,7 @@
-import { scorePlayoffs } from '@/types/playoff-scoring';
 import type { PlayoffResultsResponse } from '@/types/results';
 import { withAuth } from '../../utils/auth/cognito-auth';
 import { json, parsePathParams } from '../../utils/http';
-import { getPlayoffOpeningBalances, getPublicRound, getPublishedPlayoffRounds } from './playoff-season';
+import { getPlayoffOpeningBalances, getPlayoffStandings, getPublishedPlayoffRounds } from './playoff-season';
 
 export const handler = withAuth(async (event, user) => {
   if (!user.isPlayer && !user.isAdmin) return json(403, { error: 'Results are available to pool members' });
@@ -17,16 +16,15 @@ export const handler = withAuth(async (event, user) => {
   if (!opening)
     return json(200, { status: 'regular-season', rounds: [], players: [] } satisfies PlayoffResultsResponse);
 
-  const playerIds = new Set(opening.balances.keys());
-  const inputs = await Promise.all(rounds.map(({ meta, number }) => getPublicRound(meta, number, now, playerIds)));
-  const history = scorePlayoffs(opening.balances, inputs);
+  const { history, inputs, awards, leaders } = await getPlayoffStandings(opening, rounds, now);
   const standings = [...history.balances]
     .map(([playerId, balance]) => ({
       playerId,
       name: opening.names.get(playerId) ?? opening.roster.get(playerId)?.username ?? playerId,
       openingBalance: opening.balances.get(playerId) ?? 0,
       balance,
-      potShare: history.final ? (history.leaders.includes(playerId) ? 1 / history.leaders.length : 0) : null,
+      potShare: history.final ? (leaders.includes(playerId) ? 1 / leaders.length : 0) : null,
+      payout: awards ? (awards.get(playerId) ?? 0) : null,
     }))
     .sort((a, b) => b.balance - a.balance || a.name.localeCompare(b.name));
   let place = 1;

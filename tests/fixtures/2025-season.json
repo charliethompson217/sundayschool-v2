@@ -2,6 +2,37 @@
   "weeks": [
     {
       "week": 1,
+      "dues": 230,
+      "participants": [
+        "p12",
+        "p11",
+        "p22",
+        "p13",
+        "p15",
+        "p7",
+        "p23",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p9", "amount": 97.175 },
+        { "playerId": "p11", "amount": 37.375 },
+        { "playerId": "p14", "amount": 14.95 }
+      ],
       "games": [
         { "gameId": "TB-ATL", "gameType": "rank", "matchup": ["TB", "ATL"], "winner": "TB", "holiday": null },
         { "gameId": "CIN-CLE", "gameType": "rank", "matchup": ["CIN", "CLE"], "winner": "CIN", "holiday": null },
@@ -690,6 +721,36 @@
     },
     {
       "week": 2,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p7", "amount": 88.725 },
+        { "playerId": "p8", "amount": 34.125 },
+        { "playerId": "p19", "amount": 6.825 },
+        { "playerId": "p20", "amount": 6.825 }
+      ],
       "games": [
         { "gameId": "CLE-BAL", "gameType": "rank", "matchup": ["CLE", "BAL"], "winner": "BAL", "holiday": null },
         { "gameId": "JAX-CIN", "gameType": "rank", "matchup": ["JAX", "CIN"], "winner": "CIN", "holiday": null },
@@ -1384,6 +1445,35 @@
     },
     {
       "week": 3,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p14", "amount": 88.725 },
+        { "playerId": "p5", "amount": 34.125 },
+        { "playerId": "p3", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "ATL-CAR", "gameType": "rank", "matchup": ["ATL", "CAR"], "winner": "CAR", "holiday": null },
         { "gameId": "GB-CLE", "gameType": "rank", "matchup": ["GB", "CLE"], "winner": "CLE", "holiday": null },
@@ -2036,6 +2126,35 @@
     },
     {
       "week": 4,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p3", "amount": 88.725 },
+        { "playerId": "p17", "amount": 34.125 },
+        { "playerId": "p19", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "WSH-ATL", "gameType": "rank", "matchup": ["WSH", "ATL"], "winner": "ATL", "holiday": null },
         { "gameId": "NO-BUF", "gameType": "rank", "matchup": ["NO", "BUF"], "winner": "BUF", "holiday": null },
@@ -2708,6 +2827,35 @@
     },
     {
       "week": 5,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p12", "amount": 88.725 },
+        { "playerId": "p11", "amount": 23.8875 },
+        { "playerId": "p13", "amount": 23.8875 }
+      ],
       "games": [
         { "gameId": "HOU-BAL", "gameType": "rank", "matchup": ["HOU", "BAL"], "winner": "HOU", "holiday": null },
         { "gameId": "MIA-CAR", "gameType": "rank", "matchup": ["MIA", "CAR"], "winner": "CAR", "holiday": null },
@@ -3294,6 +3442,35 @@
     },
     {
       "week": 6,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p6", "amount": 61.425 },
+        { "playerId": "p9", "amount": 61.425 },
+        { "playerId": "p3", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "LAR-BAL", "gameType": "rank", "matchup": ["LAR", "BAL"], "winner": "LAR", "holiday": null },
         { "gameId": "DAL-CAR", "gameType": "rank", "matchup": ["DAL", "CAR"], "winner": "CAR", "holiday": null },
@@ -3944,6 +4121,35 @@
     },
     {
       "week": 7,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p6", "amount": 88.725 },
+        { "playerId": "p18", "amount": 34.125 },
+        { "playerId": "p13", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "NO-CHI", "gameType": "rank", "matchup": ["NO", "CHI"], "winner": "CHI", "holiday": null },
         { "gameId": "MIA-CLE", "gameType": "rank", "matchup": ["MIA", "CLE"], "winner": "CLE", "holiday": null },
@@ -4594,6 +4800,35 @@
     },
     {
       "week": 8,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20",
+        "p9"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p10", "amount": 88.725 },
+        { "playerId": "p1", "amount": 34.125 },
+        { "playerId": "p18", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "MIA-ATL", "gameType": "rank", "matchup": ["MIA", "ATL"], "winner": "MIA", "holiday": null },
         { "gameId": "CHI-BAL", "gameType": "rank", "matchup": ["CHI", "BAL"], "winner": "BAL", "holiday": null },
@@ -5165,6 +5400,35 @@
     },
     {
       "week": 9,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p13", "amount": 61.425 },
+        { "playerId": "p1", "amount": 61.425 },
+        { "playerId": "p8", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "CHI-CIN", "gameType": "rank", "matchup": ["CHI", "CIN"], "winner": "CHI", "holiday": null },
         { "gameId": "MIN-DET", "gameType": "rank", "matchup": ["MIN", "DET"], "winner": "MIN", "holiday": null },
@@ -5773,6 +6037,36 @@
     },
     {
       "week": 10,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p4", "amount": 88.725 },
+        { "playerId": "p12", "amount": 34.125 },
+        { "playerId": "p13", "amount": 6.825 },
+        { "playerId": "p19", "amount": 6.825 }
+      ],
       "games": [
         { "gameId": "NO-CAR", "gameType": "rank", "matchup": ["NO", "CAR"], "winner": "NO", "holiday": null },
         { "gameId": "NYG-CHI", "gameType": "rank", "matchup": ["NYG", "CHI"], "winner": "CHI", "holiday": null },
@@ -6359,6 +6653,35 @@
     },
     {
       "week": 11,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p7", "amount": 88.725 },
+        { "playerId": "p8", "amount": 34.125 },
+        { "playerId": "p19", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "CAR-ATL", "gameType": "rank", "matchup": ["CAR", "ATL"], "winner": "CAR", "holiday": null },
         { "gameId": "TB-BUF", "gameType": "rank", "matchup": ["TB", "BUF"], "winner": "BUF", "holiday": null },
@@ -6967,6 +7290,38 @@
     },
     {
       "week": 12,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20",
+        "p2",
+        "p6"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p15", "amount": 88.725 },
+        { "playerId": "p20", "amount": 9.555 },
+        { "playerId": "p17", "amount": 9.555 },
+        { "playerId": "p13", "amount": 9.555 },
+        { "playerId": "p7", "amount": 9.555 },
+        { "playerId": "p1", "amount": 9.555 }
+      ],
       "games": [
         { "gameId": "NYJ-BAL", "gameType": "rank", "matchup": ["NYJ", "BAL"], "winner": "BAL", "holiday": null },
         { "gameId": "PIT-CHI", "gameType": "rank", "matchup": ["PIT", "CHI"], "winner": "CHI", "holiday": null },
@@ -7559,6 +7914,35 @@
     },
     {
       "week": 13,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20",
+        "p2"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p16", "amount": 88.725 },
+        { "playerId": "p5", "amount": 34.125 },
+        { "playerId": "p10", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "LAR-CAR", "gameType": "rank", "matchup": ["LAR", "CAR"], "winner": "CAR", "holiday": null },
         { "gameId": "SF-CLE", "gameType": "rank", "matchup": ["SF", "CLE"], "winner": "SF", "holiday": null },
@@ -8264,6 +8648,36 @@
     },
     {
       "week": 14,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p4", "amount": 88.725 },
+        { "playerId": "p11", "amount": 34.125 },
+        { "playerId": "p20", "amount": 6.825 },
+        { "playerId": "p17", "amount": 6.825 }
+      ],
       "games": [
         { "gameId": "SEA-ATL", "gameType": "rank", "matchup": ["SEA", "ATL"], "winner": "SEA", "holiday": null },
         { "gameId": "PIT-BAL", "gameType": "rank", "matchup": ["PIT", "BAL"], "winner": "PIT", "holiday": null },
@@ -8872,6 +9286,35 @@
     },
     {
       "week": 15,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p20",
+        "p18"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p4", "amount": 88.725 },
+        { "playerId": "p10", "amount": 34.125 },
+        { "playerId": "p17", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "CLE-CHI", "gameType": "rank", "matchup": ["CLE", "CHI"], "winner": "CHI", "holiday": null },
         { "gameId": "BAL-CIN", "gameType": "rank", "matchup": ["BAL", "CIN"], "winner": "BAL", "holiday": null },
@@ -9506,6 +9949,35 @@
     },
     {
       "week": 16,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p5", "amount": 88.725 },
+        { "playerId": "p11", "amount": 23.8875 },
+        { "playerId": "p2", "amount": 23.8875 }
+      ],
       "games": [
         { "gameId": "NE-BAL", "gameType": "rank", "matchup": ["NE", "BAL"], "winner": "NE", "holiday": null },
         { "gameId": "TB-CAR", "gameType": "rank", "matchup": ["TB", "CAR"], "winner": "CAR", "holiday": null },
@@ -10114,6 +10586,35 @@
     },
     {
       "week": 17,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p8", "amount": 88.725 },
+        { "playerId": "p6", "amount": 34.125 },
+        { "playerId": "p11", "amount": 13.65 }
+      ],
       "games": [
         { "gameId": "PIT-CLE", "gameType": "rank", "matchup": ["PIT", "CLE"], "winner": "CLE", "holiday": null },
         { "gameId": "JAX-IND", "gameType": "rank", "matchup": ["JAX", "IND"], "winner": "JAX", "holiday": null },
@@ -10786,6 +11287,36 @@
     },
     {
       "week": 18,
+      "dues": 210,
+      "participants": [
+        "p12",
+        "p11",
+        "p13",
+        "p15",
+        "p7",
+        "p3",
+        "p1",
+        "p2",
+        "p9",
+        "p8",
+        "p10",
+        "p19",
+        "p21",
+        "p14",
+        "p5",
+        "p6",
+        "p4",
+        "p17",
+        "p16",
+        "p18",
+        "p20"
+      ],
+      "weeklyAwards": [
+        { "playerId": "p3", "amount": 61.425 },
+        { "playerId": "p5", "amount": 61.425 },
+        { "playerId": "p1", "amount": 6.825 },
+        { "playerId": "p6", "amount": 6.825 }
+      ],
       "games": [
         { "gameId": "NO-ATL", "gameType": "rank", "matchup": ["NO", "ATL"], "winner": "ATL", "holiday": null },
         { "gameId": "NYJ-BUF", "gameType": "rank", "matchup": ["NYJ", "BUF"], "winner": "BUF", "holiday": null },
@@ -11443,7 +11974,11 @@
       "fileWins": 15,
       "playoffBucks": 14800,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14800
+      "openingPlayoffBucks": 14800,
+      "weeklyPayout": 111.93,
+      "seasonPayout": 580.0,
+      "playoffPayout": 0,
+      "totalPayout": 691.93
     },
     {
       "playerId": "p2",
@@ -11451,7 +11986,11 @@
       "fileWins": 14,
       "playoffBucks": 13800,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 13800
+      "openingPlayoffBucks": 13800,
+      "weeklyPayout": 23.8875,
+      "seasonPayout": 0,
+      "playoffPayout": 570.0,
+      "totalPayout": 593.8875
     },
     {
       "playerId": "p3",
@@ -11459,7 +11998,11 @@
       "fileWins": 15,
       "playoffBucks": 13900,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 13900
+      "openingPlayoffBucks": 13900,
+      "weeklyPayout": 177.45,
+      "seasonPayout": 180.0,
+      "playoffPayout": 0,
+      "totalPayout": 357.45
     },
     {
       "playerId": "p4",
@@ -11467,7 +12010,11 @@
       "fileWins": 14,
       "playoffBucks": 14200,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14200
+      "openingPlayoffBucks": 14200,
+      "weeklyPayout": 266.175,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 266.175
     },
     {
       "playerId": "p5",
@@ -11475,7 +12022,11 @@
       "fileWins": 16,
       "playoffBucks": 14100,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14100
+      "openingPlayoffBucks": 14100,
+      "weeklyPayout": 218.4,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 218.4
     },
     {
       "playerId": "p6",
@@ -11483,7 +12034,11 @@
       "fileWins": 10,
       "playoffBucks": 12900,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 12900
+      "openingPlayoffBucks": 12900,
+      "weeklyPayout": 191.1,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 191.1
     },
     {
       "playerId": "p7",
@@ -11491,7 +12046,11 @@
       "fileWins": 11,
       "playoffBucks": 14500,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14500
+      "openingPlayoffBucks": 14500,
+      "weeklyPayout": 187.005,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 187.005
     },
     {
       "playerId": "p8",
@@ -11499,7 +12058,11 @@
       "fileWins": 15,
       "playoffBucks": 15000,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 15000
+      "openingPlayoffBucks": 15000,
+      "weeklyPayout": 170.625,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 170.625
     },
     {
       "playerId": "p9",
@@ -11507,7 +12070,11 @@
       "fileWins": 13,
       "playoffBucks": 12800,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 12800
+      "openingPlayoffBucks": 12800,
+      "weeklyPayout": 158.6,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 158.6
     },
     {
       "playerId": "p10",
@@ -11515,7 +12082,11 @@
       "fileWins": 14,
       "playoffBucks": 12900,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 12900
+      "openingPlayoffBucks": 12900,
+      "weeklyPayout": 136.5,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 136.5
     },
     {
       "playerId": "p11",
@@ -11523,7 +12094,11 @@
       "fileWins": 19,
       "playoffBucks": 13300,
       "fileMultiplier": 2,
-      "openingPlayoffBucks": 26600
+      "openingPlayoffBucks": 26600,
+      "weeklyPayout": 132.925,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 132.925
     },
     {
       "playerId": "p12",
@@ -11531,7 +12106,11 @@
       "fileWins": 14,
       "playoffBucks": 13500,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 13500
+      "openingPlayoffBucks": 13500,
+      "weeklyPayout": 122.85,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 122.85
     },
     {
       "playerId": "p13",
@@ -11539,7 +12118,11 @@
       "fileWins": 22,
       "playoffBucks": 14200,
       "fileMultiplier": 3,
-      "openingPlayoffBucks": 42600
+      "openingPlayoffBucks": 42600,
+      "weeklyPayout": 115.3425,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 115.3425
     },
     {
       "playerId": "p14",
@@ -11547,7 +12130,11 @@
       "fileWins": 13,
       "playoffBucks": 14600,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14600
+      "openingPlayoffBucks": 14600,
+      "weeklyPayout": 103.675,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 103.675
     },
     {
       "playerId": "p15",
@@ -11555,7 +12142,11 @@
       "fileWins": 14,
       "playoffBucks": 13900,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 13900
+      "openingPlayoffBucks": 13900,
+      "weeklyPayout": 88.725,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 88.725
     },
     {
       "playerId": "p16",
@@ -11563,7 +12154,11 @@
       "fileWins": 15,
       "playoffBucks": 14100,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14100
+      "openingPlayoffBucks": 14100,
+      "weeklyPayout": 88.725,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 88.725
     },
     {
       "playerId": "p17",
@@ -11571,7 +12166,11 @@
       "fileWins": 18,
       "playoffBucks": 14700,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14700
+      "openingPlayoffBucks": 14700,
+      "weeklyPayout": 64.155,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 64.155
     },
     {
       "playerId": "p18",
@@ -11579,7 +12178,11 @@
       "fileWins": 14,
       "playoffBucks": 13900,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 13900
+      "openingPlayoffBucks": 13900,
+      "weeklyPayout": 47.775,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 47.775
     },
     {
       "playerId": "p19",
@@ -11587,7 +12190,11 @@
       "fileWins": 15,
       "playoffBucks": 14500,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14500
+      "openingPlayoffBucks": 14500,
+      "weeklyPayout": 40.95,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 40.95
     },
     {
       "playerId": "p20",
@@ -11595,7 +12202,11 @@
       "fileWins": 14,
       "playoffBucks": 14400,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 14400
+      "openingPlayoffBucks": 14400,
+      "weeklyPayout": 23.205,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 23.205
     },
     {
       "playerId": "p21",
@@ -11603,7 +12214,11 @@
       "fileWins": 14,
       "playoffBucks": 12700,
       "fileMultiplier": 1,
-      "openingPlayoffBucks": 12700
+      "openingPlayoffBucks": 12700,
+      "weeklyPayout": 0.0,
+      "seasonPayout": 0,
+      "playoffPayout": 0,
+      "totalPayout": 0.0
     }
   ],
   "playoffs": [

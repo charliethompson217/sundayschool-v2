@@ -87,7 +87,77 @@ function readRegularWeek(workbook: XLSX.WorkBook, week: string): WorkbookData['w
       }
     }
   }
-  return { week, games: games.map(({ slot: _, ...game }) => game), players };
+  const sheetName = `${context} Leaderboard`;
+  const leaderboard = rows(workbook, sheetName);
+  const payoutColumn = leaderboard[1]?.findIndex((value) => /Weekly.*Payout/i.test(value)) ?? -1;
+  const roster = new Map(players.map(({ username, name }) => [username, { username, name }]));
+  const weeklyAwards: NonNullable<WorkbookData['seasonAwards']> = [];
+  let hasPostedAwards = false;
+  for (const [index, row] of leaderboard.entries()) {
+    if (index < 2) continue;
+    const username = text(row[0]);
+    const name = text(row[1]);
+    if (!username || !name) continue;
+    roster.set(username, { username, name });
+    const amount = moneyAt(workbook, sheetName, index, payoutColumn);
+    if (amount !== undefined) {
+      hasPostedAwards = true;
+      if (amount > 0) weeklyAwards.push({ username, name, amount });
+    }
+  }
+  const duesRow = backend.findIndex((row) => text(row[45]) === 'Total Pot');
+  return {
+    week,
+    games: games.map(({ slot: _, ...game }) => game),
+    players,
+    roster: [...roster.values()],
+    dues: moneyAt(workbook, `${context} Backend`, duesRow, 46),
+    weeklyAwards: hasPostedAwards ? weeklyAwards : undefined,
+  };
+}
+
+function moneyAt(workbook: XLSX.WorkBook, sheetName: string, r: number, c: number) {
+  if (r < 0 || c < 0) return undefined;
+  const value: unknown = workbook.Sheets[sheetName]?.[XLSX.utils.encode_cell({ r, c })]?.v;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function readSeasonAwards(workbook: XLSX.WorkBook, column: RegExp) {
+  const sheetName = 'Season Leaderboard';
+  const leaderboard = rows(workbook, sheetName);
+  const index = leaderboard[1]?.findIndex((value) => column.test(value)) ?? -1;
+  const awards = leaderboard.flatMap((row, r) => {
+    if (r < 2 || !text(row[0])) return [];
+    const amount = moneyAt(workbook, sheetName, r, index);
+    const name = leaderboard[1][1] === 'Name' ? text(row[1]) : '';
+    return amount !== undefined && amount > 0 ? [{ username: text(row[0]), name, amount }] : [];
+  });
+  return awards.length ? awards : undefined;
+}
+
+function fillMissedWeeks(weeks: WorkbookData['weeks']) {
+  const appearances = new Map<
+    string,
+    { player: WorkbookData['weeks'][number]['roster'][number]; first: number; last: number }
+  >();
+  weeks.forEach(({ roster }, index) => {
+    for (const player of roster) {
+      const key = player.username.toLowerCase();
+      const span = appearances.get(key);
+      if (span) span.last = index;
+      else appearances.set(key, { player, first: index, last: index });
+    }
+  });
+  weeks.forEach(({ roster, dues }, index) => {
+    const missing = (dues ?? 0) / 10 - roster.length;
+    if (missing <= 0) return;
+    const rosterNames = new Set(roster.map(({ username }) => username.toLowerCase()));
+    const gaps = [...appearances].filter(
+      ([key, { first, last }]) => first < index && index < last && !rosterNames.has(key),
+    );
+    // The payer count can include wagers with no corresponding name in the archive.
+    if (gaps.length <= missing) roster.push(...gaps.map(([, { player }]) => player));
+  });
 }
 
 function rows(workbook: XLSX.WorkBook, sheetName: string): Row[] {
@@ -191,6 +261,7 @@ export function readWorkbook(path: string): WorkbookData {
     return week ? [readRegularWeek(workbook, week)] : [];
   }).sort((a, b) => Number(a.week) - Number(b.week));
   if (!weeks.length) throw new Error('Could not find any weekly Interface sheets');
+  fillMissedWeeks(weeks);
   const roundTitles = [
     ['Wildcard Round', 1],
     ['Divisional Round', 2],
@@ -198,7 +269,13 @@ export function readWorkbook(path: string): WorkbookData {
     [workbook.Sheets['Super Bowl Round'] ? 'Super Bowl Round' : 'Super Bowl', 4],
   ] as const;
   const playoffRounds = roundTitles.flatMap(([title, round]) => readPlayoffRound(workbook, title, round) ?? []);
-  return WorkbookDataSchema.parse({ year: season[1], weeks, playoffRounds });
+  return WorkbookDataSchema.parse({
+    year: season[1],
+    weeks,
+    playoffRounds,
+    seasonAwards: readSeasonAwards(workbook, /Season[- ]Pot\s+Winnings/i),
+    playoffAwards: readSeasonAwards(workbook, /Playoffs Winnings/i),
+  });
 }
 
 if (import.meta.main) {

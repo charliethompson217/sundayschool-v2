@@ -11,6 +11,7 @@ import { getGamesByYear } from '../functions/db/espn/reads';
 import {
   buildPlayoffPicksItem,
   buildRegularSeasonPicksItem,
+  getAllUsersSeasonPicks,
   getAllUsersWeekPicks,
   getUserWeekPicks,
 } from '../functions/db/picks/picks';
@@ -104,8 +105,31 @@ interface WeekPlan {
   playoff?: { meta: WeekMetaRecord; games: ScheduleGameRecord[] };
 }
 
-function planSeason(archive: WorkbookData, espn: readonly EspnGameRecord[], users: readonly User[], now: number) {
+function planSeason(
+  archive: WorkbookData,
+  espn: readonly EspnGameRecord[],
+  users: readonly User[],
+  existingPicks: readonly PicksRecord[],
+  now: number,
+) {
   const { year } = archive;
+  const playerIds = new Map<string, string>();
+  for (const { userId, archived_username } of existingPicks) {
+    if (!archived_username) continue;
+    const key = normalize(archived_username);
+    const existing = playerIds.get(key);
+    if (existing && existing !== userId) throw new Error(`${year}: multiple imported IDs for ${archived_username}`);
+    playerIds.set(key, userId);
+  }
+  function playerId(player: { username: string; name: string }) {
+    const key = normalize(player.username);
+    const id = playerIds.get(key) ?? selectUser(users, player);
+    playerIds.set(key, id);
+    return id;
+  }
+  function awards(entries: WorkbookData['seasonAwards']) {
+    return entries?.map((entry) => ({ playerId: playerId(entry), amount: entry.amount }));
+  }
   const byWeek = new Map<string, EspnGameRecord[]>();
   for (const game of espn) {
     if (!['2', '3'].includes(game.season_type)) continue;
@@ -134,15 +158,9 @@ function planSeason(archive: WorkbookData, espn: readonly EspnGameRecord[], user
     }
   }
   const roster = archive.playoffRounds.find(({ round }) => round === 1)?.roster;
-  const eligible = new Set(roster?.map((player) => selectUser(users, player)));
+  const eligible = new Set(roster?.map(playerId));
   const excluded = roster
-    ? [
-        ...new Set(
-          archive.weeks.flatMap((week) =>
-            week.players.map((player) => selectUser(users, player)).filter((id) => !eligible.has(id)),
-          ),
-        ),
-      ]
+    ? [...new Set(archive.weeks.flatMap((week) => week.players.map(playerId).filter((id) => !eligible.has(id))))]
     : undefined;
 
   for (const [key, feed] of byWeek) {
@@ -231,6 +249,25 @@ function planSeason(archive: WorkbookData, espn: readonly EspnGameRecord[], user
       if (!configured.ok) throw new Error(`${context}: ${configured.error}`);
       weeks.push({ meta, games, publish: true, playoff: configured });
     } else {
+      if (source?.players.length) {
+        const participants = [
+          ...new Map(
+            source.roster.map((player) => {
+              const id = playerId(player);
+              return [id, { playerId: id, username: player.username }] as const;
+            }),
+          ).values(),
+        ];
+        meta.archived_scoring = {
+          participants,
+          dues: source.dues,
+          weeklyAwards: awards(source.weeklyAwards),
+          ...(week === '18' && {
+            seasonAwards: awards(archive.seasonAwards),
+            playoffAwards: awards(archive.playoffAwards),
+          }),
+        };
+      }
       weeks.push({ meta, games, publish: regular && populated });
     }
 
@@ -240,14 +277,14 @@ function planSeason(archive: WorkbookData, espn: readonly EspnGameRecord[], user
       return { ...pick, gameId };
     }
     for (const { username, name, picks: submission } of source?.players ?? []) {
-      const item = buildRegularSeasonPicksItem(selectUser(users, { username, name }), year, seasonType, week, {
+      const item = buildRegularSeasonPicksItem(playerId({ username, name }), year, seasonType, week, {
         rankedPicks: submission.rankedPicks.map(remap),
         filedPicks: submission.filedPicks.map(remap),
       });
       picks.push(PicksRecordSchema.parse({ ...item, archived_username: username }));
     }
     for (const { username, name, picks: submission } of playoff?.players ?? []) {
-      const item = buildPlayoffPicksItem(selectUser(users, { username, name }), year, seasonType, week, {
+      const item = buildPlayoffPicksItem(playerId({ username, name }), year, seasonType, week, {
         straightBets: submission.straightBets.map(remap),
         parlayBet: submission.parlayBet && { ...submission.parlayBet, legs: submission.parlayBet.legs.map(remap) },
       });
@@ -305,9 +342,14 @@ async function main() {
   const tables = getTables(stage);
   const users = await getAllUsers(tables.users);
   const prepared = await Promise.all(
-    archives.map(async (archive) =>
-      planSeason(archive, await getGamesByYear(tables.espn, archive.year), users, Date.now()),
-    ),
+    archives.map(async (archive) => {
+      const [espn, regularPicks, playoffPicks] = await Promise.all([
+        getGamesByYear(tables.espn, archive.year),
+        getAllUsersSeasonPicks(tables.picks, archive.year, '2'),
+        getAllUsersSeasonPicks(tables.picks, archive.year, '3'),
+      ]);
+      return planSeason(archive, espn, users, [...regularPicks, ...playoffPicks], Date.now());
+    }),
   );
   const weeks = prepared.flatMap((year) => year.weeks);
   const picks = prepared.flatMap((year) => year.picks);
@@ -350,6 +392,13 @@ async function main() {
       return;
     }
     const planned = new Map(games.map((game) => [game.game_id, game]));
+    const current = await getWeekMeta(tables.schedules, meta.year, meta.season_type, meta.week, true);
+    if (
+      current?.archived_scoring &&
+      JSON.stringify(current.archived_scoring) !== JSON.stringify(meta.archived_scoring)
+    ) {
+      throw new Error(`Existing archived scoring differs from the workbook in ${meta.pk}`);
+    }
     for (const game of existing) {
       const intended = planned.get(game.game_id);
       if (
@@ -432,18 +481,27 @@ async function main() {
       );
       return;
     }
-    const current = await getWeekMeta(tables.schedules, meta.year, meta.season_type, meta.week);
+    const current = await getWeekMeta(tables.schedules, meta.year, meta.season_type, meta.week, true);
     if (!current || !(Date.parse(current.submission_closes_at) <= Date.now())) {
       throw new Error(`Cannot publish a week with an open or missing deadline: ${meta.pk}`);
     }
-    if (current.is_published) return;
+    const archived = meta.archived_scoring;
+    if (current.is_published && (!archived || current.archived_scoring)) return;
     await getDocClient().send(
       new UpdateCommand({
         TableName: tables.schedules,
         Key: { pk: meta.pk, sk: meta.sk },
-        ConditionExpression: 'submission_closes_at = :deadline',
-        UpdateExpression: 'SET is_published = :published',
-        ExpressionAttributeValues: { ':published': true, ':deadline': current.submission_closes_at },
+        ConditionExpression:
+          'submission_closes_at = :deadline' +
+          (archived ? ' AND (attribute_not_exists(archived_scoring) OR archived_scoring = :archive)' : ''),
+        UpdateExpression: archived
+          ? 'SET is_published = :published, archived_scoring = :archive'
+          : 'SET is_published = :published',
+        ExpressionAttributeValues: {
+          ':published': true,
+          ':deadline': current.submission_closes_at,
+          ...(archived && { ':archive': archived }),
+        },
       }),
     );
   });
@@ -461,11 +519,16 @@ async function main() {
   });
   await inGroups(weeks, async ({ meta, games, publish, playoff }) => {
     const [stored, schedule] = await Promise.all([
-      getWeekMeta(tables.schedules, meta.year, meta.season_type, meta.week),
+      getWeekMeta(tables.schedules, meta.year, meta.season_type, meta.week, true),
       getWeekGames(tables.schedules, meta.year, meta.season_type, meta.week),
     ]);
     const byId = new Map(schedule.map((game) => [game.game_id, game]));
-    if (!stored || (publish && !stored.is_published) || games.some((game) => !byId.has(game.game_id))) {
+    if (
+      !stored ||
+      (publish && !stored.is_published) ||
+      (meta.archived_scoring && JSON.stringify(stored.archived_scoring) !== JSON.stringify(meta.archived_scoring)) ||
+      games.some((game) => !byId.has(game.game_id))
+    ) {
       throw new Error(`Schedule read-back failed for ${meta.pk}`);
     }
     if (

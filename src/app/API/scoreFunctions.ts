@@ -4,6 +4,7 @@ import { keys } from './queryKeys';
 import {
   PlayoffBudgetResponseSchema,
   PlayoffResultsResponseSchema,
+  PotsResponseSchema,
   SeasonLeaderboardResponseSchema,
   WeeklyResultsResponseSchema,
 } from '@/types/results';
@@ -44,6 +45,18 @@ export const seasonLeaderboardQuery = (year: string) =>
   queryOptions({
     queryKey: keys.seasonLeaderboard(year),
     queryFn: ({ signal }) => getSeasonLeaderboard(year, signal),
+  });
+
+export const potsQuery = (year: string) =>
+  queryOptions({
+    queryKey: keys.pots(year),
+    queryFn: async ({ signal }) => {
+      const res = await authedFetch(`/pots/${year}`, { signal });
+      if (!res.ok) throw new Error(`Unable to load pots (${res.status})`);
+      return PotsResponseSchema.parse(await res.json());
+    },
+    refetchOnMount: 'always',
+    refetchInterval: 60_000,
   });
 
 export const playoffResultsQuery = (year: string) =>

@@ -133,9 +133,14 @@ describe('setPlayerActive', () => {
     expect((mockSend.mock.calls[0][0] as UpdateCommand).input).toMatchObject({
       TableName: TABLE,
       Key: { pk: `USER#${baseItem.id}`, sk: '#META' },
-      ConditionExpression: 'attribute_exists(pk) AND (attribute_not_exists(isPlayer) OR isPlayer = :player)',
-      UpdateExpression: 'SET isActive = :active, updatedAt = :now',
-      ExpressionAttributeValues: { ':player': true, ':active': false },
+      ConditionExpression: expect.stringContaining('isActive = :previous'),
+      UpdateExpression: expect.stringContaining('activityChanges = list_append'),
+      ExpressionAttributeValues: {
+        ':player': true,
+        ':active': false,
+        ':previous': true,
+        ':change': [{ at: expect.any(String), isActive: false }],
+      },
     });
   });
 });

@@ -16,6 +16,7 @@ export const keys = {
   weeklyResults: (year: string, week: string) => ['results', year, 'weekly', week] as const,
   seasonLeaderboard: (year: string) => ['results', year, 'season'] as const,
   playoffResults: (year: string) => ['results', year, 'playoffs'] as const,
+  pots: (year: string) => ['pots', year] as const,
   playoffBudgets: (year: string) => ['playoff-budgets', year] as const,
   playoffBudget: (year: string, userId: string | undefined, week: string) =>
     [...keys.playoffBudgets(year), userId, week] as const,
