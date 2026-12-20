@@ -10,8 +10,13 @@ import type { WeekMeta } from '@/types/schedules';
 import WeekListPage from './WeekListPage';
 import { isWeekClosed, formatKickoff } from './weekUtils';
 
+function isRegularWeekClosed(meta: WeekMeta) {
+  return isWeekClosed(meta) && !(Date.parse(meta.file_submission_closes_at ?? '') > Date.now());
+}
+
 function RegularWeekRow({ meta, onClick }: { meta: WeekMeta; onClick: () => void }) {
-  const closed = isWeekClosed(meta);
+  const closed = isRegularWeekClosed(meta);
+  const fileOnly = !closed && isWeekClosed(meta);
   return (
     <Paper p="md" radius="md" withBorder onClick={onClick} style={{ cursor: 'pointer' }}>
       <Group justify="space-between" align="center">
@@ -24,13 +29,16 @@ function RegularWeekRow({ meta, onClick }: { meta: WeekMeta; onClick: () => void
               </Badge>
             ) : (
               <Badge color="green" variant="light" size="sm">
-                Open
+                {fileOnly ? 'File open' : 'Open'}
               </Badge>
             )}
           </Group>
           {meta.submission_closes_at && (
             <Text size="xs" c="dimmed">
-              {closed ? 'Started' : 'Kicks off'} {formatKickoff(meta.submission_closes_at)}
+              {fileOnly ? 'Last File kickoff' : closed ? 'Started' : 'Kicks off'}{' '}
+              {formatKickoff(
+                fileOnly ? (meta.file_submission_closes_at ?? meta.submission_closes_at) : meta.submission_closes_at,
+              )}
             </Text>
           )}
         </Stack>
@@ -42,7 +50,7 @@ function RegularWeekRow({ meta, onClick }: { meta: WeekMeta; onClick: () => void
             </Button>
           ) : (
             <Button size="xs" variant="subtle">
-              Submit picks
+              {fileOnly ? 'Submit File picks' : 'Submit picks'}
             </Button>
           )}
           <IconChevronRight size={16} color="gray" />
@@ -58,7 +66,7 @@ interface RegularSeasonProps {
 }
 
 export default function RegularSeason({ year, onSelectionChange }: RegularSeasonProps) {
-  const { submissions, submitPicks } = useRegularSeasonPicksSubmissions(year);
+  const { submissions, submitPicks, isLoadingSubmissions } = useRegularSeasonPicksSubmissions(year);
 
   return (
     <WeekListPage<RegularSeasonPicksSubmission>
@@ -67,18 +75,15 @@ export default function RegularSeason({ year, onSelectionChange }: RegularSeason
       localStorageKey="regularSeason.showClosed"
       closedLabel="previous weeks"
       queryKey={`regularSeasonWeekMetas-${year}`}
+      weekIsClosed={isRegularWeekClosed}
       queryFn={() => getRegularSeasonWeekMetas(year)}
+      extraLoading={isLoadingSubmissions}
       submissions={submissions}
       submitPicks={submitPicks}
       onSelectionChange={onSelectionChange}
       renderWeekRow={(meta, onClick) => <RegularWeekRow meta={meta} onClick={onClick} />}
-      renderForm={({ weekMeta, onSubmit, existingSubmission, readOnly }) => (
-        <RegularSeasonPicksForm
-          weekMeta={weekMeta}
-          onSubmit={onSubmit}
-          existingSubmission={existingSubmission}
-          readOnly={readOnly}
-        />
+      renderForm={({ weekMeta, onSubmit, existingSubmission }) => (
+        <RegularSeasonPicksForm weekMeta={weekMeta} onSubmit={onSubmit} existingSubmission={existingSubmission} />
       )}
     />
   );

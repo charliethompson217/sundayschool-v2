@@ -51,7 +51,9 @@ function isChristmas(month: number, day: number): boolean {
 
 // ── Game flag helpers ─────────────────────────────────────────────────────────
 
-function isInternational(game: ScheduleUpsertGame): boolean {
+type GameLocationAndTime = Pick<ScheduleUpsertGame, 'venue_country' | 'start_time'>;
+
+function isInternational(game: GameLocationAndTime): boolean {
   return game.venue_country != null && game.venue_country !== 'USA';
 }
 
@@ -61,13 +63,13 @@ export function getDayOfWeek(startTime: string): string {
 
 // File games: Monday Night Football, or any domestic holiday game.
 // Rank games and file games are mutually exclusive — file takes priority.
-export function deriveIncludeInFile(game: ScheduleUpsertGame): boolean {
+export function deriveIncludeInFile(game: GameLocationAndTime): boolean {
   if (isInternational(game)) return false;
   const { weekday } = getEasternDateParts(game.start_time);
   return weekday === 'Mon' || deriveSpecialTag(game) !== null;
 }
 
-export function deriveIncludeInRank(game: ScheduleUpsertGame): boolean {
+export function deriveIncludeInRank(game: GameLocationAndTime): boolean {
   if (isInternational(game) || deriveIncludeInFile(game)) return false;
   const { weekday, hour } = getEasternDateParts(game.start_time);
   return weekday === 'Sun' && hour >= 13;
@@ -78,7 +80,7 @@ export function deriveSubmissionClosesAt(kind: 'regular' | 'playoff', sorted: Sc
   return sorted.find((g) => deriveIncludeInRank(g) || deriveIncludeInFile(g))?.start_time ?? sorted[0].start_time;
 }
 
-export function deriveSpecialTag(game: ScheduleUpsertGame): string | null {
+export function deriveSpecialTag(game: Pick<ScheduleUpsertGame, 'start_time'>): string | null {
   const { year, month, day } = getEasternDateParts(game.start_time);
   if (isChristmas(month, day)) return 'christmas';
   if (isThanksgiving(year, month, day)) return 'thanksgiving';
@@ -93,9 +95,6 @@ export function deriveSpecialTag(game: ScheduleUpsertGame): string | null {
 //     never overwritten).
 //   • GAME: same conditional-put strategy — once an admin has touched a game
 //     record it is left alone.
-//
-// Future: when odds support is added, odds fields will be treated as
-//   immutable once is_published = true on the parent META record.
 
 export async function upsertScheduleFromEspn(tableName: string, games: ScheduleUpsertGame[]): Promise<void> {
   if (games.length === 0) return;
@@ -127,7 +126,7 @@ export async function upsertScheduleFromEspn(tableName: string, games: ScheduleU
   if (kind === 'playoff') {
     metaBase.round_name = weekText;
     metaBase.allow_straight_bets = weekText !== 'Pro Bowl';
-    metaBase.allow_parlay = weekText === 'Wild Card' || weekText === 'Divisional';
+    metaBase.allow_parlay = week === '1' || week === '2';
     metaBase.parlay_leg_count = 4;
   }
 
@@ -160,7 +159,7 @@ export async function upsertScheduleFromEspn(tableName: string, games: ScheduleU
       gameBase.description = null;
       gameBase.special_tag = deriveSpecialTag(game);
     } else {
-      gameBase.is_wagerable = !isInternational(game);
+      gameBase.is_wagerable = weekText !== 'Pro Bowl';
     }
 
     try {

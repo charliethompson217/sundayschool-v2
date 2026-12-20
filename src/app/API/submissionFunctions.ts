@@ -1,19 +1,26 @@
-import type {
-  PickKind,
-  PastSubmissions,
-  RegularSeasonPicksSubmission,
-  PlayOffsPicksSubmission,
+import { z } from 'zod';
+
+import {
+  PlayOffsPicksSubmissionSchema,
+  RegularSeasonPicksSubmissionSchema,
+  type PickKind,
+  type RegularSeasonPicksSubmission,
+  type PlayOffsPicksSubmission,
 } from '@/types/submissions';
 
 import { authedFetch } from './authedFetch';
 
 // ── Generic helpers ──────────────────────────────────────────────────────────
 
-async function getPicksSubmissions<T>(year: number, seasonType: string): Promise<Record<number, T>> {
+async function getPicksSubmissions<T>(
+  year: number,
+  seasonType: string,
+  picks: z.ZodType<T>,
+): Promise<Record<number, T>> {
   const res = await authedFetch(`/submissions/${year}/${seasonType}`);
   if (!res.ok) throw new Error(`GET /submissions/${year}/${seasonType} failed: ${res.status}`);
-  const { submissions } = (await res.json()) as { submissions: Record<string, T> };
-  return Object.fromEntries(Object.entries(submissions).map(([week, picks]) => [parseInt(week, 10), picks]));
+  const { submissions } = z.object({ submissions: z.record(z.string(), picks) }).parse(await res.json());
+  return Object.fromEntries(Object.entries(submissions).map(([week, submission]) => [parseInt(week, 10), submission]));
 }
 
 async function submitPicks<T>(
@@ -28,15 +35,15 @@ async function submitPicks<T>(
     body: JSON.stringify({ kind, picks: submission }),
   });
   if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`PUT /submissions failed (${res.status}): ${body}`);
+    const body = z.object({ error: z.string() }).safeParse(await res.json().catch(() => null));
+    throw new Error(body.data?.error ?? `Unable to save picks (${res.status})`);
   }
 }
 
 // ── Regular season (season_type '2') ─────────────────────────────────────────
 
 export const getRegularSeasonPicksSubmissions = (year: number) =>
-  getPicksSubmissions<RegularSeasonPicksSubmission>(year, '2');
+  getPicksSubmissions(year, '2', RegularSeasonPicksSubmissionSchema);
 
 export const submitRegularSeasonPicks = (
   year: number,
@@ -45,14 +52,10 @@ export const submitRegularSeasonPicks = (
   submission: RegularSeasonPicksSubmission,
 ) => submitPicks(year, seasonType, week, 'regular', submission);
 
-// TODO: replace with real backend call
-export async function getEveryonesPastRegularSeasonSubmissions(): Promise<PastSubmissions> {
-  return {};
-}
-
 // ── Playoffs (season_type '3') ────────────────────────────────────────────────
 
-export const getPlayOffsPicksSubmissions = (year: number) => getPicksSubmissions<PlayOffsPicksSubmission>(year, '3');
+export const getPlayOffsPicksSubmissions = (year: number) =>
+  getPicksSubmissions(year, '3', PlayOffsPicksSubmissionSchema);
 
 export const submitPlayOffsPicks = (
   year: number,

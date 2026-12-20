@@ -92,10 +92,12 @@ export async function getUserWeekPicks(
   year: string,
   seasonType: string,
   week: string,
+  consistentRead = false,
 ): Promise<PicksRecord | null> {
   const result = await getDocClient().send(
     new GetCommand({
       TableName: tableName,
+      ConsistentRead: consistentRead,
       Key: {
         pk: buildPicksPk(userId),
         sk: buildPicksSk(year, seasonType, week),
@@ -127,10 +129,12 @@ export async function getUserSeasonPicks(
   userId: string,
   year: string,
   seasonType: string,
+  consistentRead = false,
 ): Promise<PicksRecord[]> {
   const result = await getDocClient().send(
     new QueryCommand({
       TableName: tableName,
+      ...(consistentRead && { ConsistentRead: true }),
       KeyConditionExpression: '#pk = :pk AND begins_with(#sk, :prefix)',
       ExpressionAttributeNames: { '#pk': 'pk', '#sk': 'sk' },
       ExpressionAttributeValues: {
@@ -167,4 +171,20 @@ export async function getAllUsersWeekPicks(
 /** Upsert a picks record (overwrites any prior submission for that user+week). */
 export async function putPicks(tableName: string, item: PicksRecord): Promise<void> {
   await getDocClient().send(new PutCommand({ TableName: tableName, Item: item }));
+}
+
+/** Reject writes based on an older submission so concurrent File edits cannot overwrite each other. */
+export async function putRegularSeasonPicks(
+  tableName: string,
+  item: RegularSeasonPicksRecord,
+  previousSubmittedAt: string | undefined,
+): Promise<void> {
+  await getDocClient().send(
+    new PutCommand({
+      TableName: tableName,
+      Item: item,
+      ConditionExpression: previousSubmittedAt === undefined ? 'attribute_not_exists(pk)' : 'submitted_at = :previous',
+      ExpressionAttributeValues: previousSubmittedAt === undefined ? undefined : { ':previous': previousSubmittedAt },
+    }),
+  );
 }

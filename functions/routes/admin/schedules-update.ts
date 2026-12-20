@@ -5,6 +5,7 @@ import { withAdmin } from '../../utils/auth/cognito-auth';
 import { buildMetaItem, buildGameItem, getWeekMeta, updateWeek } from '../../db/schedules/schedules';
 import { json, parsePathParams, parseJsonBody, validateBody } from '../../utils/http';
 import { RegularWeekBodySchema, PlayoffWeekBodySchema } from '@/types/schedules';
+import { writePlayoffSchedule } from './playoff-schedules';
 
 // PUT /admin/schedules/{year}/{seasonType}/{week}
 //
@@ -24,7 +25,10 @@ export const handler = withAdmin(async (event: APIGatewayProxyEventV2) => {
 
   const tableName = Resource.SchedulesTable.name;
 
-  const existing = await getWeekMeta(tableName, year, seasonType, week);
+  const existing =
+    seasonType === '3'
+      ? await getWeekMeta(tableName, year, seasonType, week, true)
+      : await getWeekMeta(tableName, year, seasonType, week);
   if (!existing) {
     return json(404, { error: 'Week not found. Use POST to create.' });
   }
@@ -35,6 +39,7 @@ export const handler = withAdmin(async (event: APIGatewayProxyEventV2) => {
   const gameItems = gamesInput.map((g) => buildGameItem(year, seasonType, week, g));
 
   try {
+    if (metaItem.kind === 'playoff') return await writePlayoffSchedule(metaItem, gameItems, existing);
     await updateWeek(tableName, metaItem, gameItems);
   } catch (err) {
     console.error('Failed to update week', err);

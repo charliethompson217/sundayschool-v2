@@ -47,5 +47,4 @@ __pycache__
 rules.txt
 
 # previous years
-previous_years/split_data
-previous_years/clean_data
+/previous_years/

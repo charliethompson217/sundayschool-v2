@@ -6,6 +6,7 @@ export default $config({
       name: 'sundayschool-v2',
       region: 'us-east-2',
       home: 'aws',
+      watch: ['src', 'functions', 'types'],
     };
   },
   async run() {
@@ -157,7 +158,7 @@ export default $config({
 
     userApi.route('GET /schedules', {
       handler: 'functions/routes/schedules/schedules-list.handler',
-      link: [schedulesTable, usersTable, userPool, client],
+      link: [schedulesTable, espnGames, usersTable, userPool, client],
     });
 
     userApi.route('GET /schedules/{year}/{seasonType}/{week}', {
@@ -187,7 +188,27 @@ export default $config({
 
     userApi.route('PUT /submissions/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/submissions/submissions-put.handler',
-      link: [picksTable, schedulesTable, usersTable, userPool, client],
+      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+    });
+
+    userApi.route('GET /results/{year}', {
+      handler: 'functions/routes/results/season-results-get.handler',
+      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+    });
+
+    userApi.route('GET /results/{year}/{week}', {
+      handler: 'functions/routes/results/results-get.handler',
+      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+    });
+
+    userApi.route('GET /playoffs/{year}', {
+      handler: 'functions/routes/results/playoff-results-get.handler',
+      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+    });
+
+    userApi.route('GET /playoffs/{year}/{week}/budget', {
+      handler: 'functions/routes/submissions/playoff-budget-get.handler',
+      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
     });
 
     userApi.route('GET /admin/submissions/{year}/{seasonType}/{week}', {

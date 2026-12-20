@@ -5,6 +5,7 @@ import { withAdmin } from '../../utils/auth/cognito-auth';
 import { buildMetaItem, buildGameItem, insertWeek } from '../../db/schedules/schedules';
 import { json, parsePathParams, parseJsonBody, validateBody } from '../../utils/http';
 import { RegularWeekBodySchema, PlayoffWeekBodySchema } from '@/types/schedules';
+import { writePlayoffSchedule } from './playoff-schedules';
 
 // POST /admin/schedules/{year}/{seasonType}/{week}
 //
@@ -28,6 +29,7 @@ export const handler = withAdmin(async (event: APIGatewayProxyEventV2) => {
   const gameItems = gamesInput.map((g) => buildGameItem(year, seasonType, week, g));
 
   try {
+    if (metaItem.kind === 'playoff') return await writePlayoffSchedule(metaItem, gameItems, null);
     await insertWeek(tableName, metaItem, gameItems);
   } catch (err) {
     if (err instanceof Error && err.message === 'WEEK_EXISTS') {

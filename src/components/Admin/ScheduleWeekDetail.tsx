@@ -8,6 +8,7 @@ import {
   Divider,
   Grid,
   Group,
+  MultiSelect,
   NumberInput,
   Paper,
   Radio,
@@ -22,6 +23,8 @@ import {
 import { DateTimePicker } from '@mantine/dates';
 
 import { getScheduleWeekDetail, updateScheduleWeek } from '@/app/API/adminFunctions';
+import { getSeasonLeaderboard } from '@/app/API/scoreFunctions';
+import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { ScheduleGame, WeekDetail, WeekMeta, WeekUpdateBody } from '@/types/schedules';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -73,9 +76,7 @@ interface MetaFormState {
   submission_closes_at: string | null;
   notes: string;
   round_name: string;
-  allow_straight_bets: boolean;
-  allow_parlay: boolean;
-  parlay_leg_count: number;
+  playoff_excluded_player_ids: string[];
 }
 
 interface GameFormState {
@@ -84,6 +85,7 @@ interface GameFormState {
   description: string;
   special_tag: string;
   is_wagerable: boolean;
+  home_spread: number | '';
 }
 
 function metaToFormState(meta: WeekMeta): MetaFormState {
@@ -93,9 +95,7 @@ function metaToFormState(meta: WeekMeta): MetaFormState {
     submission_closes_at: meta.submission_closes_at,
     notes: meta.notes ?? '',
     round_name: meta.round_name ?? '',
-    allow_straight_bets: meta.allow_straight_bets ?? true,
-    allow_parlay: meta.allow_parlay ?? false,
-    parlay_leg_count: meta.parlay_leg_count ?? 2,
+    playoff_excluded_player_ids: meta.playoff_excluded_player_ids ?? [],
   };
 }
 
@@ -106,6 +106,7 @@ function gameToFormState(game: ScheduleGame): GameFormState {
     description: game.description ?? '',
     special_tag: game.special_tag ?? '',
     is_wagerable: game.is_wagerable ?? false,
+    home_spread: game.home_spread ?? '',
   };
 }
 
@@ -117,24 +118,32 @@ function buildSaveBody(
 ): WeekUpdateBody {
   const baseMeta = {
     is_published: metaForm.is_published,
-    submission_opens_at: metaForm.submission_opens_at,
-    submission_closes_at: metaForm.submission_closes_at!,
+    submission_opens_at: metaForm.submission_opens_at
+      ? new Date(metaForm.submission_opens_at.replace(' ', 'T')).toISOString()
+      : null,
+    submission_closes_at: new Date((metaForm.submission_closes_at ?? '').replace(' ', 'T')).toISOString(),
     notes: metaForm.notes || null,
   };
 
   if (meta.kind === 'playoff') {
+    const round = getPlayoffRoundNumber({ week: meta.week, round_name: metaForm.round_name });
     return {
       meta: {
         ...baseMeta,
         round_name: metaForm.round_name,
-        allow_straight_bets: metaForm.allow_straight_bets,
-        allow_parlay: metaForm.allow_parlay,
-        parlay_leg_count: metaForm.parlay_leg_count,
+        allow_straight_bets: round !== null,
+        allow_parlay: round === 1 || round === 2,
+        parlay_leg_count: 4,
+        ...(round === 1 && { playoff_excluded_player_ids: metaForm.playoff_excluded_player_ids }),
       },
-      games: games.map((g) => ({
-        game_id: g.game_id,
-        is_wagerable: gamesForms[g.game_id]?.is_wagerable ?? false,
-      })),
+      games: games.map((game) => {
+        const form = gamesForms[game.game_id];
+        return {
+          game_id: game.game_id,
+          is_wagerable: form?.is_wagerable ?? false,
+          home_spread: typeof form?.home_spread === 'number' ? form.home_spread : null,
+        };
+      }),
     };
   }
 
@@ -171,6 +180,12 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
     queryKey: ['scheduleWeekDetail', year, seasonType, week],
     queryFn: () => getScheduleWeekDetail(year, seasonType, week),
   });
+  const isWildcard = detail?.meta.kind === 'playoff' && getPlayoffRoundNumber(detail.meta) === 1;
+  const roster = useQuery({
+    queryKey: ['seasonLeaderboard', year],
+    queryFn: () => getSeasonLeaderboard(year),
+    enabled: isWildcard,
+  });
 
   const [metaForm, setMetaForm] = useState<MetaFormState>({
     is_published: false,
@@ -178,9 +193,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
     submission_closes_at: null,
     notes: '',
     round_name: '',
-    allow_straight_bets: true,
-    allow_parlay: false,
-    parlay_leg_count: 2,
+    playoff_excluded_player_ids: [],
   });
   const [closesAtError, setClosesAtError] = useState<string | null>(null);
   const [gamesForms, setGamesForms] = useState<Record<string, GameFormState>>({});
@@ -199,8 +212,14 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
     mutationFn: () =>
       updateScheduleWeek(year, seasonType, week, buildSaveBody(detail!.meta, metaForm, gamesForms, detail!.games)),
     onSuccess: (data) => {
-      queryClient.setQueryData(['scheduleWeekDetail', year, seasonType, week], data);
+      const feed = new Map(detail?.games.map((game) => [game.game_id, game.espn]));
+      queryClient.setQueryData(['scheduleWeekDetail', year, seasonType, week], {
+        ...data,
+        games: data.games.map((game) => ({ ...game, espn: feed.get(game.game_id) })),
+      });
       queryClient.invalidateQueries({ queryKey: ['scheduleWeeks'] });
+      queryClient.invalidateQueries({ queryKey: ['publishedSchedules'] });
+      queryClient.invalidateQueries({ queryKey: ['resultsWeeks'] });
       setMetaForm(metaToFormState(data.meta));
       setGamesForms(Object.fromEntries(data.games.map((g) => [g.game_id, gameToFormState(g)])));
       setSaveError(null);
@@ -267,6 +286,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   }
 
   const isPlayoff = detail.meta.kind === 'playoff';
+  const locked = isPlayoff && detail.meta.is_published;
   const weekLabel = isPlayoff && detail.meta.round_name ? detail.meta.round_name : `Week ${detail.meta.week}`;
   const seasonLabel = SEASON_TYPE_LABELS[seasonType] ?? `Season ${seasonType}`;
 
@@ -309,241 +329,258 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
         </Alert>
       )}
 
-      <Grid gutter="lg">
-        <Grid.Col span={{ base: 12, md: 4 }}>
-          <Paper withBorder p="lg" radius="md" h="100%">
-            <Stack gap="md">
+      {locked && <Alert color="blue">This round’s schedule and spreads were locked at publication.</Alert>}
+      <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+        <Grid gutter="lg">
+          <Grid.Col span={{ base: 12, md: 4 }}>
+            <Paper withBorder p="lg" radius="md" h="100%">
+              <Stack gap="md">
+                <Text fw={700} size="sm" tt="uppercase" c="dimmed">
+                  Week Settings
+                </Text>
+
+                <Switch
+                  label="Published"
+                  description={
+                    isPlayoff
+                      ? 'Publishing locks the spreads and betting window.'
+                      : 'Visible to all participants when enabled.'
+                  }
+                  size="md"
+                  color="green"
+                  checked={metaForm.is_published}
+                  onChange={(e) => updateMeta('is_published', e.currentTarget.checked)}
+                />
+
+                <Divider />
+
+                <Stack gap="xs">
+                  <Text size="xs" fw={600} c="dimmed" tt="uppercase">
+                    Submission Window ({localTimeZone})
+                  </Text>
+                  <DateTimePicker
+                    label="Opens at"
+                    placeholder="Pick date & time"
+                    value={metaForm.submission_opens_at}
+                    onChange={(val) => updateMeta('submission_opens_at', val)}
+                    valueFormat="MMM D, YYYY h:mm A"
+                    clearable
+                    size="sm"
+                  />
+                  <DateTimePicker
+                    label="Closes at"
+                    placeholder="Pick date & time"
+                    value={metaForm.submission_closes_at}
+                    onChange={(val) => {
+                      updateMeta('submission_closes_at', val);
+                      if (val) setClosesAtError(null);
+                    }}
+                    valueFormat="MMM D, YYYY h:mm A"
+                    size="sm"
+                    withAsterisk
+                    error={closesAtError}
+                  />
+                </Stack>
+
+                <Textarea
+                  label="Notes"
+                  placeholder="Optional notes visible to admins only..."
+                  value={metaForm.notes}
+                  onChange={(e) => updateMeta('notes', e.currentTarget.value)}
+                  minRows={2}
+                  autosize
+                />
+
+                {isPlayoff && (
+                  <>
+                    <Divider label="Playoff Settings" labelPosition="left" />
+                    <TextInput
+                      label="Round Name"
+                      placeholder="e.g. Divisional Round"
+                      value={metaForm.round_name}
+                      onChange={(e) => updateMeta('round_name', e.currentTarget.value)}
+                    />
+                    {isWildcard && (
+                      <MultiSelect
+                        label="Players excluded from this season’s playoffs"
+                        description="Select players who dropped out of this season’s pool."
+                        data={(roster.data?.players ?? []).map((player) => ({
+                          value: player.playerId,
+                          label: player.name,
+                        }))}
+                        value={metaForm.playoff_excluded_player_ids}
+                        onChange={(ids) => updateMeta('playoff_excluded_player_ids', ids)}
+                        disabled={roster.isPending || roster.isError || locked}
+                        error={roster.isError ? 'Failed to load the season roster.' : undefined}
+                        searchable
+                      />
+                    )}
+                  </>
+                )}
+              </Stack>
+            </Paper>
+          </Grid.Col>
+
+          <Grid.Col span={{ base: 12, md: 8 }}>
+            <Stack gap="sm">
               <Text fw={700} size="sm" tt="uppercase" c="dimmed">
-                Week Settings
+                {sortedGames.length} {sortedGames.length === 1 ? 'Game' : 'Games'}
               </Text>
 
-              <Switch
-                label="Published"
-                description="Visible to all participants when enabled."
-                size="md"
-                color="green"
-                checked={metaForm.is_published}
-                onChange={(e) => updateMeta('is_published', e.currentTarget.checked)}
-              />
-
-              <Divider />
-
-              <Stack gap="xs">
-                <Text size="xs" fw={600} c="dimmed" tt="uppercase">
-                  Submission Window ({localTimeZone})
-                </Text>
-                <DateTimePicker
-                  label="Opens at"
-                  placeholder="Pick date & time"
-                  value={metaForm.submission_opens_at}
-                  onChange={(val) => updateMeta('submission_opens_at', val)}
-                  valueFormat="MMM D, YYYY h:mm A"
-                  clearable
-                  size="sm"
-                />
-                <DateTimePicker
-                  label="Closes at"
-                  placeholder="Pick date & time"
-                  value={metaForm.submission_closes_at}
-                  onChange={(val) => {
-                    updateMeta('submission_closes_at', val);
-                    if (val) setClosesAtError(null);
-                  }}
-                  valueFormat="MMM D, YYYY h:mm A"
-                  size="sm"
-                  withAsterisk
-                  error={closesAtError}
-                />
-              </Stack>
-
-              <Textarea
-                label="Notes"
-                placeholder="Optional notes visible to admins only..."
-                value={metaForm.notes}
-                onChange={(e) => updateMeta('notes', e.currentTarget.value)}
-                minRows={2}
-                autosize
-              />
-
-              {isPlayoff && (
-                <>
-                  <Divider label="Playoff Settings" labelPosition="left" />
-                  <TextInput
-                    label="Round Name"
-                    placeholder="e.g. Divisional Round"
-                    value={metaForm.round_name}
-                    onChange={(e) => updateMeta('round_name', e.currentTarget.value)}
-                  />
-                  <Switch
-                    label="Allow Straight Bets"
-                    checked={metaForm.allow_straight_bets}
-                    onChange={(e) => updateMeta('allow_straight_bets', e.currentTarget.checked)}
-                  />
-                  <Switch
-                    label="Allow Parlay"
-                    checked={metaForm.allow_parlay}
-                    onChange={(e) => updateMeta('allow_parlay', e.currentTarget.checked)}
-                  />
-                  {metaForm.allow_parlay && (
-                    <NumberInput
-                      label="Parlay Leg Count"
-                      value={metaForm.parlay_leg_count}
-                      onChange={(val) => updateMeta('parlay_leg_count', typeof val === 'number' ? val : 2)}
-                      min={2}
-                      max={16}
-                    />
-                  )}
-                </>
+              {sortedGames.length === 0 && (
+                <Paper withBorder p="xl" radius="md" ta="center">
+                  <Text size="sm" c="dimmed">
+                    No games configured for this week.
+                  </Text>
+                </Paper>
               )}
-            </Stack>
-          </Paper>
-        </Grid.Col>
 
-        <Grid.Col span={{ base: 12, md: 8 }}>
-          <Stack gap="sm">
-            <Text fw={700} size="sm" tt="uppercase" c="dimmed">
-              {sortedGames.length} {sortedGames.length === 1 ? 'Game' : 'Games'}
-            </Text>
+              {sortedGames.map((game) => {
+                const form = gamesForms[game.game_id];
+                if (!form) return null;
+                const espn = game.espn;
 
-            {sortedGames.length === 0 && (
-              <Paper withBorder p="xl" radius="md" ta="center">
-                <Text size="sm" c="dimmed">
-                  No games configured for this week.
-                </Text>
-              </Paper>
-            )}
-
-            {sortedGames.map((game) => {
-              const form = gamesForms[game.game_id];
-              if (!form) return null;
-              const espn = game.espn;
-
-              return (
-                <Paper key={game.game_id} withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group justify="space-between" align="flex-start" wrap="nowrap">
-                      <Stack gap={2}>
-                        {espn ? (
-                          <>
-                            <Text fw={700} size="lg" lh={1.2}>
-                              {espn.away} @ {espn.home}
-                            </Text>
-                            <Text size="xs" c="dimmed">
-                              {formatKickoff(espn.start_time)}
-                            </Text>
-                            {espn.venue_full_name && (
-                              <Text size="xs" c="dimmed">
-                                {espn.venue_full_name}
-                                {espn.venue_city ? `, ${espn.venue_city}` : ''}
-                                {espn.venue_state ? `, ${espn.venue_state}` : ''}
+                return (
+                  <Paper key={game.game_id} withBorder p="md" radius="md">
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="flex-start" wrap="nowrap">
+                        <Stack gap={2}>
+                          {espn ? (
+                            <>
+                              <Text fw={700} size="lg" lh={1.2}>
+                                {espn.away} @ {espn.home}
                               </Text>
-                            )}
-                          </>
-                        ) : (
-                          <Text size="sm" c="dimmed">
-                            Game {game.game_id} · ESPN data not yet available
-                          </Text>
-                        )}
-                      </Stack>
-                      <Group gap={4} wrap="nowrap">
-                        {espn?.is_international && (
-                          <Badge size="xs" color="orange" variant="light">
-                            Intl
-                          </Badge>
-                        )}
-                        {espn?.neutral_site && (
-                          <Badge size="xs" color="gray" variant="light">
-                            Neutral
-                          </Badge>
-                        )}
-                      </Group>
-                    </Group>
-
-                    <Divider />
-
-                    {isPlayoff ? (
-                      <Switch
-                        label="Wagerable"
-                        description="Include this game in the betting pool."
-                        checked={form.is_wagerable}
-                        onChange={(e) => updateGame(game.game_id, { is_wagerable: e.currentTarget.checked })}
-                      />
-                    ) : (
-                      <Stack gap="sm">
-                        <Group gap="xl" wrap="wrap" align="flex-start">
-                          <Radio.Group
-                            label="Include in"
-                            value={form.include_in_rank ? 'in_rank' : form.include_in_file ? 'in_file' : 'unused'}
-                            onChange={(val) =>
-                              updateGame(game.game_id, {
-                                include_in_rank: val === 'in_rank',
-                                include_in_file: val === 'in_file',
-                              })
-                            }
-                          >
-                            <Group gap="sm" mt={6}>
-                              <Radio value="in_rank" label="Rank" />
-                              <Radio value="in_file" label="File" />
-                              <Radio value="unused" label="Unused" />
-                            </Group>
-                          </Radio.Group>
-
-                          {!form.include_in_rank && form.include_in_file && (
-                            <Radio.Group
-                              label="Special tag"
-                              value={
-                                form.special_tag === 'thanksgiving' || form.special_tag === 'christmas'
-                                  ? form.special_tag
-                                  : 'none'
-                              }
-                              onChange={(val) => updateGame(game.game_id, { special_tag: val === 'none' ? '' : val })}
-                            >
-                              <Group gap="sm" mt={6}>
-                                <Radio value="none" label="None" />
-                                <Radio value="thanksgiving" label="Thanksgiving" />
-                                <Radio value="christmas" label="Christmas" />
-                              </Group>
-                            </Radio.Group>
+                              <Text size="xs" c="dimmed">
+                                {formatKickoff(espn.start_time)}
+                              </Text>
+                              {espn.venue_full_name && (
+                                <Text size="xs" c="dimmed">
+                                  {espn.venue_full_name}
+                                  {espn.venue_city ? `, ${espn.venue_city}` : ''}
+                                  {espn.venue_state ? `, ${espn.venue_state}` : ''}
+                                </Text>
+                              )}
+                            </>
+                          ) : (
+                            <Text size="sm" c="dimmed">
+                              Game {game.game_id} · ESPN data not yet available
+                            </Text>
+                          )}
+                        </Stack>
+                        <Group gap={4} wrap="nowrap">
+                          {espn?.is_international && (
+                            <Badge size="xs" color="orange" variant="light">
+                              Intl
+                            </Badge>
+                          )}
+                          {espn?.neutral_site && (
+                            <Badge size="xs" color="gray" variant="light">
+                              Neutral
+                            </Badge>
                           )}
                         </Group>
+                      </Group>
 
-                        <TextInput
-                          label="Description"
-                          placeholder="Optional note..."
-                          value={form.description}
-                          onChange={(e) => updateGame(game.game_id, { description: e.currentTarget.value })}
-                          size="xs"
-                        />
-                      </Stack>
-                    )}
-                  </Stack>
-                </Paper>
-              );
-            })}
-          </Stack>
-        </Grid.Col>
-      </Grid>
+                      <Divider />
 
-      <Group justify="flex-end" pt="xs">
-        <Button
-          size="md"
-          loading={saveMutation.isPending}
-          onClick={() => {
-            if (!metaForm.submission_closes_at) {
-              setClosesAtError('Submission close time is required');
-              return;
-            }
-            setClosesAtError(null);
-            saveMutation.mutate();
-          }}
-          style={{
-            backgroundColor: 'var(--app-primary-button-bg)',
-            color: 'var(--app-primary-button-text)',
-          }}
-        >
-          Save Changes
-        </Button>
-      </Group>
+                      {isPlayoff ? (
+                        <Group align="end">
+                          <Switch
+                            label="Wagerable"
+                            checked={form.is_wagerable}
+                            onChange={(e) => updateGame(game.game_id, { is_wagerable: e.currentTarget.checked })}
+                          />
+                          {form.is_wagerable && (
+                            <NumberInput
+                              label="Home spread"
+                              description="Use the circulated line. Negative means the home team is favored."
+                              value={form.home_spread}
+                              step={0.5}
+                              onChange={(value) =>
+                                updateGame(game.game_id, { home_spread: typeof value === 'number' ? value : '' })
+                              }
+                            />
+                          )}
+                        </Group>
+                      ) : (
+                        <Stack gap="sm">
+                          <Group gap="xl" wrap="wrap" align="flex-start">
+                            <Radio.Group
+                              label="Include in"
+                              value={form.include_in_rank ? 'in_rank' : form.include_in_file ? 'in_file' : 'unused'}
+                              onChange={(val) =>
+                                updateGame(game.game_id, {
+                                  include_in_rank: val === 'in_rank',
+                                  include_in_file: val === 'in_file',
+                                })
+                              }
+                            >
+                              <Group gap="sm" mt={6}>
+                                <Radio value="in_rank" label="Rank" />
+                                <Radio value="in_file" label="File" />
+                                <Radio value="unused" label="Unused" />
+                              </Group>
+                            </Radio.Group>
+
+                            {!form.include_in_rank && form.include_in_file && (
+                              <Radio.Group
+                                label="Special tag"
+                                value={
+                                  form.special_tag === 'thanksgiving' || form.special_tag === 'christmas'
+                                    ? form.special_tag
+                                    : 'none'
+                                }
+                                onChange={(val) => updateGame(game.game_id, { special_tag: val === 'none' ? '' : val })}
+                              >
+                                <Group gap="sm" mt={6}>
+                                  <Radio value="none" label="None" />
+                                  <Radio value="thanksgiving" label="Thanksgiving" />
+                                  <Radio value="christmas" label="Christmas" />
+                                </Group>
+                              </Radio.Group>
+                            )}
+                          </Group>
+
+                          <TextInput
+                            label="Description"
+                            placeholder="Optional note..."
+                            value={form.description}
+                            onChange={(e) => updateGame(game.game_id, { description: e.currentTarget.value })}
+                            size="xs"
+                          />
+                        </Stack>
+                      )}
+                    </Stack>
+                  </Paper>
+                );
+              })}
+            </Stack>
+          </Grid.Col>
+        </Grid>
+      </fieldset>
+
+      {!locked && (
+        <Group justify="flex-end" pt="xs">
+          <Button
+            size="md"
+            loading={saveMutation.isPending}
+            onClick={() => {
+              if (!metaForm.submission_closes_at) {
+                setClosesAtError('Submission close time is required');
+                return;
+              }
+              setClosesAtError(null);
+              saveMutation.mutate();
+            }}
+            style={{
+              backgroundColor: 'var(--app-primary-button-bg)',
+              color: 'var(--app-primary-button-text)',
+            }}
+          >
+            Save Changes
+          </Button>
+        </Group>
+      )}
     </Stack>
   );
 }

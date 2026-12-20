@@ -1,35 +1,51 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from 'aws-lambda';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlayoffGame } from '@/types/playoff-schedule';
+import type { PlayoffBudgetResponse } from '@/types/results';
 
 // ── Mocks (hoisted before imports) ───────────────────────────────────────────
 
-const { mockUser, mockGetWeekMeta, mockPutPicks, mockBuildRegularSeasonPicksItem, mockBuildPlayoffPicksItem } =
-  vi.hoisted(() => ({
-    mockUser: {
-      id: 'user-1',
-      email: 'player@test.com',
-      username: 'player',
-      firstName: 'Test',
-      lastName: 'Player',
-      phone: null,
-      createdAt: '2024-01-01T00:00:00Z',
-      updatedAt: '2024-01-01T00:00:00Z',
-      isAdmin: false,
-      isSystemAdmin: false,
-      isActive: true,
-      isVerified: true,
-      isPlayer: true,
-    },
-    mockGetWeekMeta: vi.fn(),
-    mockPutPicks: vi.fn(),
-    mockBuildRegularSeasonPicksItem: vi.fn(),
-    mockBuildPlayoffPicksItem: vi.fn(),
-  }));
+const {
+  mockUser,
+  mockGetWeekMeta,
+  mockGetWeekGames,
+  mockGetGamesByWeek,
+  mockGetUserWeekPicks,
+  mockPutRegularSeasonPicks,
+  mockPutPicks,
+  mockBuildRegularSeasonPicksItem,
+  mockBuildPlayoffPicksItem,
+} = vi.hoisted(() => ({
+  mockUser: {
+    id: 'user-1',
+    email: 'player@test.com',
+    username: 'player',
+    firstName: 'Test',
+    lastName: 'Player',
+    phone: null,
+    createdAt: '2024-01-01T00:00:00Z',
+    updatedAt: '2024-01-01T00:00:00Z',
+    isAdmin: false,
+    isSystemAdmin: false,
+    isActive: true,
+    isVerified: true,
+    isPlayer: true,
+  },
+  mockGetWeekMeta: vi.fn(),
+  mockGetWeekGames: vi.fn(),
+  mockGetGamesByWeek: vi.fn(),
+  mockGetUserWeekPicks: vi.fn(),
+  mockPutRegularSeasonPicks: vi.fn(),
+  mockPutPicks: vi.fn(),
+  mockBuildRegularSeasonPicksItem: vi.fn(),
+  mockBuildPlayoffPicksItem: vi.fn(),
+}));
 
 vi.mock('sst', () => ({
   Resource: {
     PicksTable: { name: 'test-picks' },
     SchedulesTable: { name: 'test-schedules' },
+    EspnGames: { name: 'test-espn' },
     UsersTable: { name: 'test-users' },
     UserPool: { id: 'test-pool' },
     WebClient: { id: 'test-client' },
@@ -43,10 +59,24 @@ vi.mock('../../utils/auth/cognito-auth', () => ({
 
 vi.mock('../../db/schedules/schedules', () => ({
   getWeekMeta: mockGetWeekMeta,
+  getWeekGames: mockGetWeekGames,
+}));
+
+vi.mock('../../db/espn/reads', () => ({ getGamesByWeek: mockGetGamesByWeek }));
+
+const { mockBudget, mockPlayoffGames } = vi.hoisted(() => ({
+  mockBudget: vi.fn<() => Promise<PlayoffBudgetResponse>>(),
+  mockPlayoffGames: vi.fn<() => Promise<PlayoffGame[]>>(),
+}));
+vi.mock('../results/playoff-season', () => ({
+  getPlayoffBudget: mockBudget,
+  getPlayoffRoundGames: mockPlayoffGames,
 }));
 
 vi.mock('../../db/picks/picks', () => ({
   putPicks: mockPutPicks,
+  getUserWeekPicks: mockGetUserWeekPicks,
+  putRegularSeasonPicks: mockPutRegularSeasonPicks,
   buildRegularSeasonPicksItem: mockBuildRegularSeasonPicksItem,
   buildPlayoffPicksItem: mockBuildPlayoffPicksItem,
 }));
@@ -143,7 +173,13 @@ describe('submissions-put handler', () => {
   beforeEach(() => {
     mockGetWeekMeta.mockResolvedValue(OPEN_META);
     mockPutPicks.mockResolvedValue(undefined);
-    mockBuildRegularSeasonPicksItem.mockReturnValue(REGULAR_PICKS_ITEM);
+    mockGetWeekGames.mockResolvedValue([{ game_id: 'KC-BAL', include_in_rank: true }]);
+    mockGetGamesByWeek.mockResolvedValue([
+      { game_id: 'KC-BAL', home: 'BAL', away: 'KC', start_time: OPEN_META.submission_closes_at },
+    ]);
+    mockGetUserWeekPicks.mockResolvedValue(null);
+    mockPutRegularSeasonPicks.mockResolvedValue(undefined);
+    mockBuildRegularSeasonPicksItem.mockImplementation((...args) => ({ ...REGULAR_PICKS_ITEM, picks: args[4] }));
     mockBuildPlayoffPicksItem.mockReturnValue(PLAYOFF_PICKS_ITEM);
   });
 
@@ -279,33 +315,156 @@ describe('submissions-put handler', () => {
     expect(body(res).error).toMatch(/[Ii]nvalid/);
   });
 
-  it('calls putPicks with the correct table and item for regular picks', async () => {
+  it('conditionally writes regular picks using the current record version', async () => {
     await invoke({ year: '2024', seasonType: '2', week: '1' }, { kind: 'regular', picks: VALID_REGULAR_PICKS });
-    expect(mockPutPicks).toHaveBeenCalledWith('test-picks', REGULAR_PICKS_ITEM);
+    expect(mockPutRegularSeasonPicks).toHaveBeenCalledWith(
+      'test-picks',
+      expect.objectContaining({ picks: VALID_REGULAR_PICKS }),
+      undefined,
+    );
+  });
+
+  it('accepts a first File-only submission after Rank closes and rejects a started File game', async () => {
+    mockGetWeekMeta.mockResolvedValue(CLOSED_META);
+    mockGetWeekGames.mockResolvedValue([
+      { game_id: 'KC-BAL', include_in_rank: true },
+      { game_id: 'NYG-PHI', include_in_file: true },
+      { game_id: 'BUF-NE', include_in_file: true },
+    ]);
+    mockGetGamesByWeek.mockResolvedValue([
+      { game_id: 'KC-BAL', away: 'KC', home: 'BAL', start_time: CLOSED_META.submission_closes_at },
+      { game_id: 'NYG-PHI', away: 'NYG', home: 'PHI', start_time: OPEN_META.submission_closes_at },
+      { game_id: 'BUF-NE', away: 'BUF', home: 'NE', start_time: CLOSED_META.submission_closes_at },
+    ]);
+    const params = { year: '2024', seasonType: '2', week: '1' };
+    const filePick = { gameId: 'NYG-PHI', winner: 'PHI' };
+    const first = await invoke(params, { kind: 'regular', picks: { rankedPicks: [], filedPicks: [filePick] } });
+    expect(first.statusCode).toBe(200);
+    expect(body(first).picks).toMatchObject({ picks: { rankedPicks: [], filedPicks: [filePick] } });
+
+    const late = await invoke(params, {
+      kind: 'regular',
+      picks: { rankedPicks: [], filedPicks: [{ gameId: 'BUF-NE', winner: 'BUF' }] },
+    });
+    expect(late.statusCode).toBe(409);
+  });
+
+  it('preserves Rank and locked File picks during a late File update, including on a write retry', async () => {
+    const { ConditionalCheckFailedException } = await import('@aws-sdk/client-dynamodb');
+    mockGetWeekMeta.mockResolvedValue(CLOSED_META);
+    mockGetWeekGames.mockResolvedValue([
+      { game_id: 'KC-BAL', include_in_rank: true },
+      { game_id: 'BUF-NE', include_in_file: true },
+      { game_id: 'NYG-PHI', include_in_file: true },
+    ]);
+    mockGetGamesByWeek.mockResolvedValue([
+      { game_id: 'KC-BAL', away: 'KC', home: 'BAL', start_time: CLOSED_META.submission_closes_at },
+      { game_id: 'BUF-NE', away: 'BUF', home: 'NE', start_time: CLOSED_META.submission_closes_at },
+      { game_id: 'NYG-PHI', away: 'NYG', home: 'PHI', start_time: OPEN_META.submission_closes_at },
+    ]);
+    const lockedPick = { gameId: 'BUF-NE', winner: 'NE' };
+    const current = { ...REGULAR_PICKS_ITEM, picks: { ...VALID_REGULAR_PICKS, filedPicks: [lockedPick] } };
+    mockGetUserWeekPicks.mockResolvedValueOnce(REGULAR_PICKS_ITEM).mockResolvedValueOnce(current);
+    mockPutRegularSeasonPicks.mockRejectedValueOnce(
+      new ConditionalCheckFailedException({ message: 'Changed', $metadata: {} }),
+    );
+    const newPick = { gameId: 'NYG-PHI', winner: 'PHI' };
+    const params = { year: '2024', seasonType: '2', week: '1' };
+    const response = await invoke(params, { kind: 'regular', picks: { rankedPicks: [], filedPicks: [newPick] } });
+    expect(response.statusCode).toBe(200);
+    expect(body(response).picks).toMatchObject({
+      picks: {
+        rankedPicks: VALID_REGULAR_PICKS.rankedPicks,
+        filedPicks: [lockedPick, newPick],
+      },
+    });
+    expect(mockGetUserWeekPicks).toHaveBeenCalledTimes(2);
+    mockGetUserWeekPicks.mockResolvedValue(current);
+    const overwrite = await invoke(params, {
+      kind: 'regular',
+      picks: {
+        rankedPicks: [{ gameId: 'KC-BAL', winner: 'BAL' }],
+        filedPicks: [newPick],
+      },
+    });
+    expect(overwrite.statusCode).toBe(409);
   });
 
   // ── Playoff picks ─────────────────────────────────────────────────────────
 
-  it('returns 200 and the picks item for valid playoff picks', async () => {
-    const res = await invoke(
-      { year: '2024', seasonType: '3', week: '1' },
-      { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
-    );
-    expect(res.statusCode).toBe(200);
-    expect(body(res).picks).toMatchObject({ kind: 'playoff' });
-  });
+  describe('playoff submissions', () => {
+    const game: PlayoffGame = {
+      gameId: 'g1',
+      matchup: ['KC', 'BAL'],
+      homeSpread: -3.5,
+      startsAt: OPEN_META.submission_closes_at,
+      score: null,
+    };
+    beforeEach(() => {
+      mockGetWeekMeta.mockResolvedValue({ ...OPEN_META, kind: 'playoff' });
+      mockBudget.mockResolvedValue({ status: 'ready', balance: 50 });
+      mockPlayoffGames.mockResolvedValue([game]);
+    });
 
-  it('returns 422 for invalid playoff picks', async () => {
-    const res = await invoke(
-      { year: '2024', seasonType: '3', week: '1' },
-      { kind: 'playoff', picks: { straightBets: 'not-an-array', parlayBet: null } },
-    );
-    expect(res.statusCode).toBe(422);
-    expect(body(res).error).toMatch(/[Ii]nvalid/);
-  });
+    it('returns 200 and the picks item for valid playoff picks', async () => {
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
+      );
+      expect(res.statusCode).toBe(200);
+      expect(body(res).picks).toMatchObject({ kind: 'playoff' });
+    });
 
-  it('calls putPicks with the correct table and item for playoff picks', async () => {
-    await invoke({ year: '2024', seasonType: '3', week: '1' }, { kind: 'playoff', picks: VALID_PLAYOFF_PICKS });
-    expect(mockPutPicks).toHaveBeenCalledWith('test-picks', PLAYOFF_PICKS_ITEM);
+    it('returns 422 for invalid playoff picks', async () => {
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: { straightBets: 'not-an-array', parlayBet: null } },
+      );
+      expect(res.statusCode).toBe(422);
+      expect(body(res).error).toMatch(/[Ii]nvalid/);
+    });
+
+    it('calls putPicks with the correct table and item for playoff picks', async () => {
+      await invoke({ year: '2024', seasonType: '3', week: '1' }, { kind: 'playoff', picks: VALID_PLAYOFF_PICKS });
+      expect(mockPutPicks).toHaveBeenCalledWith('test-picks', PLAYOFF_PICKS_ITEM);
+    });
+
+    it('rejects wagers over the round budget', async () => {
+      mockBudget.mockResolvedValue({ status: 'ready', balance: 9 });
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
+      );
+      expect(res.statusCode).toBe(422);
+      expect(body(res).error).toMatch(/exceed/);
+      expect(mockPutPicks).not.toHaveBeenCalled();
+    });
+
+    it('uses the first actual kickoff when the published deadline is later', async () => {
+      mockPlayoffGames.mockResolvedValue([{ ...game, startsAt: CLOSED_META.submission_closes_at }]);
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(mockPutPicks).not.toHaveBeenCalled();
+    });
+
+    it('rejects teams outside the locked matchup', async () => {
+      const picks = { ...VALID_PLAYOFF_PICKS, straightBets: [{ gameId: 'g1', winner: 'PHI', amount: 10 }] };
+      const res = await invoke({ year: '2024', seasonType: '3', week: '1' }, { kind: 'playoff', picks });
+      expect(res.statusCode).toBe(422);
+      expect(mockPutPicks).not.toHaveBeenCalled();
+    });
+
+    it('waits for the prior round to settle', async () => {
+      mockBudget.mockResolvedValue({ status: 'previous-round' });
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
+      );
+      expect(res.statusCode).toBe(409);
+      expect(mockPutPicks).not.toHaveBeenCalled();
+    });
   });
 });

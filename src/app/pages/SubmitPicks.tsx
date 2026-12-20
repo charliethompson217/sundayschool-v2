@@ -5,7 +5,8 @@ import { useQuery } from '@tanstack/react-query';
 
 import PlayOffs from '@/components/submissions/PlayOffs';
 import RegularSeason from '@/components/submissions/RegularSeason';
-import { getSeasonPhase, getYears } from '@/app/API/scheduleFunctions';
+import { getPublishedWeekMetas } from '@/app/API/scheduleFunctions';
+import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { PickKind } from '@/types/submissions';
 
 export default function SubmitPicksRoute() {
@@ -13,28 +14,23 @@ export default function SubmitPicksRoute() {
   const [year, setYear] = useState<number | null>(null);
 
   const {
-    data: phase,
-    isLoading: isLoadingPhase,
-    isError: isPhaseError,
+    data: schedules,
+    isLoading,
+    isError,
   } = useQuery({
-    queryKey: ['seasonPhase'],
-    queryFn: getSeasonPhase,
-  });
-
-  const {
-    data: years,
-    isLoading: isLoadingYears,
-    isError: isYearsError,
-  } = useQuery({
-    queryKey: ['years'],
-    queryFn: getYears,
+    queryKey: ['publishedSchedules'],
+    queryFn: getPublishedWeekMetas,
+    refetchInterval: 60_000,
   });
 
   const [view, setView] = useState<PickKind | null>(null);
-  const latestYear = years?.length ? Math.max(...years) : null;
+  const years = [...new Set(schedules?.map((week) => Number(week.year)))].sort((a, b) => b - a);
+  const resolvedYear = year ?? years[0];
 
-  const resolvedView: PickKind = view ?? (phase === 'playoff' ? 'playoff' : 'regular');
-  const resolvedYear = year ?? latestYear;
+  const hasPlayoffs = schedules?.some(
+    (week) => Number(week.year) === resolvedYear && week.kind === 'playoff' && getPlayoffRoundNumber(week) !== null,
+  );
+  const resolvedView: PickKind = view ?? (hasPlayoffs ? 'playoff' : 'regular');
 
   function handleViewChange(v: string) {
     setView(v as PickKind);
@@ -43,16 +39,18 @@ export default function SubmitPicksRoute() {
 
   function handleYearChange(v: string) {
     setYear(Number(v));
+    setView(null);
     setWeekSelected(false);
   }
 
-  if (isLoadingPhase || isLoadingYears) {
+  if (isLoading) {
     return <Loader />;
   }
 
-  if (isPhaseError || isYearsError || !phase || !resolvedYear) {
+  if (isError) {
     return <Text c="red">Failed to load season info. Please try again.</Text>;
   }
+  if (!resolvedYear) return <Text c="dimmed">No published schedule is available.</Text>;
 
   return (
     <Stack gap="lg">
@@ -62,7 +60,7 @@ export default function SubmitPicksRoute() {
             label="Year"
             value={String(resolvedYear)}
             onChange={(value) => value && handleYearChange(value)}
-            data={(years ?? []).map((availableYear) => ({
+            data={years.map((availableYear) => ({
               label: String(availableYear),
               value: String(availableYear),
             }))}
@@ -81,9 +79,9 @@ export default function SubmitPicksRoute() {
         </>
       )}
       {resolvedView === 'regular' ? (
-        <RegularSeason year={resolvedYear} onSelectionChange={setWeekSelected} />
+        <RegularSeason key={resolvedYear} year={resolvedYear} onSelectionChange={setWeekSelected} />
       ) : (
-        <PlayOffs year={resolvedYear} onSelectionChange={setWeekSelected} />
+        <PlayOffs key={resolvedYear} year={resolvedYear} onSelectionChange={setWeekSelected} />
       )}
     </Stack>
   );

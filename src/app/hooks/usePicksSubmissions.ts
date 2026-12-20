@@ -36,6 +36,7 @@ export function usePicksSubmissions<T>({ queryKey, year, getFn, submitFn }: UseP
   return {
     submissions: query.data ?? ({} as Record<number, T>),
     isLoadingSubmissions: query.isLoading,
+    isErrorSubmissions: query.isError,
     submitPicks: (year: number, seasonType: number, week: number, submission: T) =>
       mutation.mutateAsync({ year, seasonType, week, submission }),
     isSubmitting: mutation.isPending,

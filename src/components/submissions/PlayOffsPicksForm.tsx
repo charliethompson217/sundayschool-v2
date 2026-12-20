@@ -20,6 +20,9 @@ import { IconCircleCheck, IconCoin, IconLock, IconTrophy } from '@tabler/icons-r
 import { useQuery } from '@tanstack/react-query';
 
 import { getPlayOffsWeekGames, type PlayoffWageableGame } from '@/app/API/scheduleFunctions';
+import { getPlayoffBudget } from '@/app/API/scoreFunctions';
+import { getPlayoffRules } from '@/types/playoff-schedule';
+import { playoffBudgetMessages } from '@/types/results';
 import type { WeekMeta } from '@/types/schedules';
 import type { PlayOffsPicksSubmission, PlayoffParlayLeg, PlayoffStraightBet } from '@/types/submissions';
 import { getTeamName, type TeamID } from '@/types/teams';
@@ -95,6 +98,7 @@ function StraightBetCard({
               label="Amount (playoff bucks)"
               placeholder="0"
               min={1}
+              allowDecimal={false}
               value={draft.amount}
               onChange={(v) => onChange({ ...draft, amount: typeof v === 'string' ? '' : v })}
               disabled={readOnly}
@@ -177,30 +181,41 @@ type Props = {
   onSubmit: (submission: PlayOffsPicksSubmission) => Promise<void>;
   existingSubmission?: PlayOffsPicksSubmission;
   readOnly?: boolean;
-  playoffsBucks: number;
 };
 
-export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, readOnly = false, playoffsBucks }: Props) {
-  const {
-    data: games,
-    isLoading,
-    isError,
-  } = useQuery({
+export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, readOnly = false }: Props) {
+  const schedule = useQuery({
     queryKey: ['playoffsWeekGames', weekMeta.year, weekMeta.season_type, weekMeta.week],
     queryFn: () => getPlayOffsWeekGames(weekMeta),
+    refetchInterval: 30_000,
+  });
+  const budget = useQuery({
+    queryKey: ['playoffBudget', weekMeta.year, weekMeta.week],
+    queryFn: () => getPlayoffBudget(weekMeta.year, weekMeta.week),
+    refetchInterval: 30_000,
   });
 
-  if (isLoading) return <Loader />;
-  if (isError || !games) return <Text c="red">Failed to load games. Please try again.</Text>;
+  if (schedule.isPending || budget.isPending) return <Loader aria-label="Loading playoff bets" />;
+  if (schedule.isError) return <Alert color="red">Failed to load the round. Please try again.</Alert>;
+  const { closed, games, hasConfirmedMatchups } = schedule.data;
+  if (!games.length) return <Alert>The commissioner has yet to publish spreads for these games.</Alert>;
+  const locked = readOnly || closed;
+  const balance = budget.data?.status === 'ready' ? budget.data.balance : null;
+  if (!locked) {
+    if (!hasConfirmedMatchups) return <Alert>The commissioner needs to confirm the matchups for this round.</Alert>;
+    if (budget.isError) return <Alert color="red">Failed to load your Playoff Bucks. Please try again.</Alert>;
+    if (budget.data.status !== 'ready') return <Alert>{playoffBudgetMessages[budget.data.status]}</Alert>;
+  }
 
   return (
     <PlayOffsPicksFormInner
+      key={`${weekMeta.year}/${weekMeta.week}/${locked}`}
       weekMeta={weekMeta}
       games={games}
       onSubmit={onSubmit}
       existingSubmission={existingSubmission}
-      readOnly={readOnly}
-      playoffsBucks={playoffsBucks}
+      readOnly={locked}
+      playoffsBucks={balance}
     />
   );
 }
@@ -213,7 +228,7 @@ type InnerProps = {
   onSubmit: (submission: PlayOffsPicksSubmission) => Promise<void>;
   existingSubmission?: PlayOffsPicksSubmission;
   readOnly?: boolean;
-  playoffsBucks: number;
+  playoffsBucks: number | null;
 };
 
 function initStraightBetDrafts(
@@ -258,9 +273,9 @@ function PlayOffsPicksFormInner({
   readOnly = false,
   playoffsBucks,
 }: InnerProps) {
-  const allowStraight = weekMeta.allow_straight_bets !== false;
-  const allowParlay = weekMeta.allow_parlay === true;
-  const parlayLegCount = weekMeta.parlay_leg_count ?? 2;
+  const { allowStraightBets: allowStraight, parlayLegCount } = getPlayoffRules(weekMeta);
+  const allowParlay = parlayLegCount !== null;
+  const budget = playoffsBucks ?? 0;
 
   const [step, setStep] = useState<'edit' | 'review'>(readOnly ? 'review' : 'edit');
   const [straightDrafts, setStraightDrafts] = useState<Record<string, StraightBetDraft>>(() =>
@@ -282,12 +297,12 @@ function PlayOffsPicksFormInner({
     if (d.enabled && typeof d.amount === 'number') return sum + d.amount;
     return sum;
   }, 0);
-  const parlayTotal = typeof parlayAmount === 'number' ? parlayAmount : 0;
+  const selectedParlayLegs = Object.entries(parlayDrafts).filter(([, d]) => d.selected);
+  const parlayTotal = selectedParlayLegs.length > 0 && typeof parlayAmount === 'number' ? parlayAmount : 0;
   const totalBet = straightTotal + parlayTotal;
-  const overBudget = totalBet > playoffsBucks;
+  const overBudget = totalBet > budget;
 
   // Parlay validation
-  const selectedParlayLegs = Object.entries(parlayDrafts).filter(([, d]) => d.selected);
   const parlayLegCountMet = selectedParlayLegs.length === parlayLegCount;
   const parlayAllSidesPicked = selectedParlayLegs.every(([, d]) => d.winner !== null);
 
@@ -296,7 +311,7 @@ function PlayOffsPicksFormInner({
 
     for (const [gameId, d] of Object.entries(straightDrafts)) {
       if (!d.enabled) continue;
-      if (d.winner === null || typeof d.amount !== 'number' || d.amount <= 0) {
+      if (d.winner === null || typeof d.amount !== 'number' || !Number.isSafeInteger(d.amount) || d.amount <= 0) {
         setError('Please fill in all active straight bets (pick a team and enter an amount).');
         return null;
       }
@@ -306,14 +321,14 @@ function PlayOffsPicksFormInner({
     let parlayBet = null;
     if (allowParlay && selectedParlayLegs.length > 0) {
       if (!parlayLegCountMet) {
-        setError(`Your parlay must include exactly ${parlayLegCount} game${parlayLegCount !== 1 ? 's' : ''}.`);
+        setError('Your parlay must include exactly four games.');
         return null;
       }
       if (!parlayAllSidesPicked) {
         setError('Please pick a team for every parlay leg.');
         return null;
       }
-      if (typeof parlayAmount !== 'number' || parlayAmount <= 0) {
+      if (typeof parlayAmount !== 'number' || !Number.isSafeInteger(parlayAmount) || parlayAmount <= 0) {
         setError('Please enter a parlay bet amount.');
         return null;
       }
@@ -330,7 +345,7 @@ function PlayOffsPicksFormInner({
   function handleReview() {
     setError(null);
     if (overBudget) {
-      setError(`You only have ${playoffsBucks.toLocaleString()} playoff bucks. Reduce your bets.`);
+      setError(`You have ${budget.toLocaleString()} Playoff Bucks available this round.`);
       return;
     }
     const submission = buildSubmission();
@@ -342,9 +357,15 @@ function PlayOffsPicksFormInner({
   async function handleConfirm() {
     if (!pendingSubmission) return;
     setIsSubmitting(true);
-    await onSubmit(pendingSubmission);
-    setIsSubmitting(false);
-    setSubmitted(true);
+    setError(null);
+    try {
+      await onSubmit(pendingSubmission);
+      setSubmitted(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save your bets.');
+    } finally {
+      setIsSubmitting(false);
+    }
   }
 
   // ── Shared header / bucks bar ──────────────────────────────────────────────
@@ -363,11 +384,9 @@ function PlayOffsPicksFormInner({
         <ThemeIcon size={64} radius="xl" color="green" variant="light">
           <IconCircleCheck size={40} />
         </ThemeIcon>
-        <Title order={2}>{isResubmission ? 'Bets updated!' : 'Bets placed!'}</Title>
+        <Title order={2}>{reviewTotal === 0 ? 'No bets for this round' : 'Bets saved'}</Title>
         <Text c="dimmed" ta="center" maw={320}>
-          {isResubmission
-            ? 'Your playoff bets have been updated. Only your most recent submission counts.'
-            : 'Your playoff bets are locked in. Good luck!'}
+          You can make changes until the round closes.
         </Text>
       </Stack>
     );
@@ -410,11 +429,11 @@ function PlayOffsPicksFormInner({
           <Group gap="xs" align="center">
             <IconCoin size={18} color="var(--mantine-color-yellow-8)" />
             <Text size="sm" fw={600} c="yellow.8">
-              Playoff Bucks: {playoffsBucks.toLocaleString()}
+              {playoffsBucks === null ? 'Playoff Bucks wagered' : `Round budget: ${budget.toLocaleString()}`}
             </Text>
             {reviewTotal > 0 && (
               <Badge variant="filled" color="yellow" size="sm" style={{ marginLeft: 'auto' }}>
-                {reviewTotal.toLocaleString()} / {playoffsBucks.toLocaleString()} wagered
+                {reviewTotal.toLocaleString()} wagered
               </Badge>
             )}
           </Group>
@@ -502,6 +521,11 @@ function PlayOffsPicksFormInner({
           </>
         )}
 
+        {error && (
+          <Alert role="alert" variant="light" color="red">
+            {error}
+          </Alert>
+        )}
         {!readOnly && (
           <Group justify="space-between" mt="xs">
             <Button variant="default" onClick={() => setStep('edit')}>
@@ -538,11 +562,11 @@ function PlayOffsPicksFormInner({
         <Group gap="xs" align="center">
           <IconCoin size={18} color="var(--mantine-color-yellow-8)" />
           <Text size="sm" fw={600} c="yellow.8">
-            Playoff Bucks: {playoffsBucks.toLocaleString()}
+            Round budget: {budget.toLocaleString()} Playoff Bucks
           </Text>
           {totalBet > 0 && (
             <Badge variant="filled" color={overBudget ? 'red' : 'yellow'} size="sm" style={{ marginLeft: 'auto' }}>
-              {totalBet.toLocaleString()} / {playoffsBucks.toLocaleString()} wagered
+              {totalBet.toLocaleString()} / {budget.toLocaleString()} wagered
             </Badge>
           )}
         </Group>
@@ -576,13 +600,13 @@ function PlayOffsPicksFormInner({
                 Parlay Bet
               </Text>
               <Text size="xs" c="dimmed">
-                Select exactly {parlayLegCount} game{parlayLegCount !== 1 ? 's' : ''} and pick a side for each leg.
+                Pick four teams to cover. The parlay pays 11 to 1 if all four cover. A push loses the parlay.
               </Text>
             </Stack>
 
             {selectedParlayLegs.length > 0 && !parlayLegCountMet && (
               <Alert variant="light" color="orange" p="xs">
-                {selectedParlayLegs.length} of {parlayLegCount} game{parlayLegCount !== 1 ? 's' : ''} selected
+                {selectedParlayLegs.length} of {parlayLegCount} games selected
               </Alert>
             )}
 
@@ -601,6 +625,7 @@ function PlayOffsPicksFormInner({
                 label="Parlay amount (playoff bucks)"
                 placeholder="0"
                 min={1}
+                allowDecimal={false}
                 value={parlayAmount}
                 onChange={(v) => setParlayAmount(typeof v === 'string' ? '' : v)}
                 size="sm"

@@ -50,6 +50,12 @@ vi.mock('../../db/schedules/schedules', () => ({
   insertWeek: mockInsertWeek,
 }));
 
+const { mockSavePlayoffWeek } = vi.hoisted(() => ({ mockSavePlayoffWeek: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../db/schedules/playoffs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/schedules/playoffs')>()),
+  savePlayoffWeek: mockSavePlayoffWeek,
+}));
+
 import { handler } from './schedules-insert';
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -191,7 +197,7 @@ describe('schedules-insert handler', () => {
     mockBuildMetaItem.mockReturnValue({ ...builtMeta, kind: 'playoff' as const });
     const res = await invoke(makeEvent({ year: '2024', seasonType: '3', week: '1' }, playoffBody));
     expect(res.statusCode).toBe(201);
-    expect(mockInsertWeek).toHaveBeenCalledOnce();
+    expect(mockSavePlayoffWeek).toHaveBeenCalledOnce();
   });
 
   it('returns 422 when a playoff body is sent with seasonType 2', async () => {

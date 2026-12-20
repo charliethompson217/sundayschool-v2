@@ -34,4 +34,11 @@ export default [
       '@typescript-eslint/no-unused-vars': ['error', { varsIgnorePattern: '^_', argsIgnorePattern: '^_' }],
     },
   },
+  {
+    files: ['scripts/read-workbook.ts'],
+    languageOptions: {
+      globals: { Deno: 'readonly' },
+      parserOptions: { projectService: false },
+    },
+  },
 ];

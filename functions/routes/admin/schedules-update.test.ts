@@ -50,6 +50,13 @@ vi.mock('../../db/schedules/schedules', () => ({
   buildGameItem: mockBuildGameItem,
   updateWeek: mockUpdateWeek,
   getWeekMeta: mockGetWeekMeta,
+  getWeekGames: vi.fn().mockResolvedValue([]),
+}));
+
+const { mockSavePlayoffWeek } = vi.hoisted(() => ({ mockSavePlayoffWeek: vi.fn().mockResolvedValue(undefined) }));
+vi.mock('../../db/schedules/playoffs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/schedules/playoffs')>()),
+  savePlayoffWeek: mockSavePlayoffWeek,
 }));
 
 import { handler } from './schedules-update';
@@ -195,6 +202,16 @@ describe('schedules-update handler', () => {
     mockBuildMetaItem.mockReturnValue(playoffMeta);
     const res = await invoke(makeEvent({ year: '2024', seasonType: '3', week: '1' }, playoffBody));
     expect(res.statusCode).toBe(200);
+    expect(mockSavePlayoffWeek).toHaveBeenCalledOnce();
+  });
+
+  it('rejects edits to a published playoff line', async () => {
+    const playoffMeta = { ...builtMeta, season_type: '3', kind: 'playoff' as const };
+    mockGetWeekMeta.mockResolvedValue({ ...playoffMeta, is_published: true });
+    mockBuildMetaItem.mockReturnValue(playoffMeta);
+    const res = await invoke(makeEvent({ year: '2024', seasonType: '3', week: '1' }, playoffBody));
+    expect(res.statusCode).toBe(409);
+    expect(mockSavePlayoffWeek).not.toHaveBeenCalled();
   });
 
   it('returns 500 on unexpected DynamoDB error', async () => {

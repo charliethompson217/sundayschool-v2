@@ -63,6 +63,7 @@ export function buildMetaItem(year: string, seasonType: string, week: string, in
     base.allow_straight_bets = playoff.allow_straight_bets;
     base.allow_parlay = playoff.allow_parlay;
     base.parlay_leg_count = playoff.parlay_leg_count;
+    if (playoff.playoff_excluded_player_ids) base.playoff_excluded_player_ids = playoff.playoff_excluded_player_ids;
   }
 
   return base;
@@ -88,6 +89,7 @@ export function buildGameItem(year: string, seasonType: string, week: string, in
   } else {
     const playoff = input as PlayoffGameInput;
     base.is_wagerable = playoff.is_wagerable;
+    if (playoff.home_spread !== undefined) base.home_spread = playoff.home_spread;
   }
 
   return base;
@@ -100,11 +102,13 @@ export async function getWeekMeta(
   year: string,
   seasonType: string,
   week: string,
+  consistentRead = false,
 ): Promise<WeekMetaRecord | null> {
   const result = await getDocClient().send(
     new GetCommand({
       TableName: tableName,
       Key: { pk: buildWeekPk(year, seasonType, week), sk: 'META' },
+      ...(consistentRead && { ConsistentRead: true }),
     }),
   );
   return result.Item ? WeekMetaRecordSchema.parse(result.Item) : null;
@@ -115,11 +119,13 @@ export async function getWeekGames(
   year: string,
   seasonType: string,
   week: string,
+  consistentRead = false,
 ): Promise<ScheduleGameRecord[]> {
   const pk = buildWeekPk(year, seasonType, week);
   const result = await getDocClient().send(
     new QueryCommand({
       TableName: tableName,
+      ...(consistentRead && { ConsistentRead: true }),
       KeyConditionExpression: '#pk = :pk AND begins_with(#sk, :prefix)',
       ExpressionAttributeNames: { '#pk': 'pk', '#sk': 'sk' },
       ExpressionAttributeValues: { ':pk': pk, ':prefix': 'GAME#' },

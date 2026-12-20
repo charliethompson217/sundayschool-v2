@@ -1,10 +1,8 @@
 import { Badge, Button, Group, Paper, Stack, Text } from '@mantine/core';
 import { IconChevronRight, IconLock, IconTrophy } from '@tabler/icons-react';
-import { useQuery } from '@tanstack/react-query';
 
 import PlayOffsPicksForm from '@/components/submissions/PlayOffsPicksForm';
 import { getPlayOffsWeekMetas } from '@/app/API/scheduleFunctions';
-import { getPlayOffsBucks } from '@/app/API/scoreFunctions';
 import { usePlayOffsPicksSubmissions } from '@/app/hooks/usePlayOffsPicksSubmissions';
 import type { PlayOffsPicksSubmission } from '@/types/submissions';
 import type { WeekMeta } from '@/types/schedules';
@@ -68,12 +66,8 @@ interface PlayOffsProps {
 }
 
 export default function PlayOffs({ year, onSelectionChange }: PlayOffsProps) {
-  const { submissions, submitPicks } = usePlayOffsPicksSubmissions(year);
-
-  const { data: playoffsBucks, isLoading: isLoadingBucks } = useQuery({
-    queryKey: ['playoffsBucks', year],
-    queryFn: () => getPlayOffsBucks(year),
-  });
+  const { submissions, submitPicks, isLoadingSubmissions, isErrorSubmissions } = usePlayOffsPicksSubmissions(year);
+  if (isErrorSubmissions) return <Text c="red">Failed to load your playoff bets. Please try again.</Text>;
 
   return (
     <WeekListPage<PlayOffsPicksSubmission>
@@ -86,7 +80,7 @@ export default function PlayOffs({ year, onSelectionChange }: PlayOffsProps) {
       submissions={submissions}
       submitPicks={submitPicks}
       onSelectionChange={onSelectionChange}
-      extraLoading={isLoadingBucks}
+      extraLoading={isLoadingSubmissions}
       renderWeekRow={(meta, onClick) => <PlayoffWeekRow meta={meta} onClick={onClick} />}
       renderForm={({ weekMeta, onSubmit, existingSubmission, readOnly }) => (
         <PlayOffsPicksForm
@@ -94,7 +88,6 @@ export default function PlayOffs({ year, onSelectionChange }: PlayOffsProps) {
           onSubmit={onSubmit}
           existingSubmission={existingSubmission}
           readOnly={readOnly}
-          playoffsBucks={playoffsBucks ?? 0}
         />
       )}
     />

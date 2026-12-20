@@ -14,6 +14,7 @@ export const ScheduledMatchupSchema = z.object({
   gameId: z.string(),
   matchup: MatchupSchema,
   gameType: GameTypeSchema,
+  startsAt: z.string(),
 });
 export type ScheduledMatchup = z.infer<typeof ScheduledMatchupSchema>;
 
@@ -99,6 +100,7 @@ const PicksRecordBaseSchema = z.object({
   gsi1pk: z.string(),
   gsi1sk: z.string(),
   userId: z.string(),
+  archived_username: z.string().min(1).optional(),
   year: z.string(),
   season_type: z.string(),
   week: z.string(),

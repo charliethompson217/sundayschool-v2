@@ -28,6 +28,7 @@ interface WeekListPageProps<T> {
   renderWeekRow: (meta: WeekMeta, onClick: () => void) => ReactNode;
   onSelectionChange?: (hasSelection: boolean) => void;
   extraLoading?: boolean;
+  weekIsClosed?: (meta: WeekMeta) => boolean;
 }
 
 export default function WeekListPage<T>({
@@ -43,6 +44,7 @@ export default function WeekListPage<T>({
   renderWeekRow,
   onSelectionChange,
   extraLoading,
+  weekIsClosed = isWeekClosed,
 }: WeekListPageProps<T>) {
   const [selectedWeek, setSelectedWeek] = useState<WeekMeta | null>(null);
   const [showClosed, setShowClosed] = useState(() => {
@@ -61,10 +63,11 @@ export default function WeekListPage<T>({
   } = useQuery({
     queryKey: [queryKey],
     queryFn,
+    refetchInterval: 30_000,
   });
 
-  const openWeeks = weekMetas?.filter((m) => !isWeekClosed(m) && !isWeekNotYetOpen(m)) ?? [];
-  const closedWeeks = weekMetas?.filter((m) => isWeekClosed(m)) ?? [];
+  const openWeeks = weekMetas?.filter((m) => !weekIsClosed(m) && !isWeekNotYetOpen(m)) ?? [];
+  const closedWeeks = weekMetas?.filter((m) => weekIsClosed(m)) ?? [];
 
   function handleSubmit(submission: T) {
     if (selectedWeek) {
@@ -87,7 +90,7 @@ export default function WeekListPage<T>({
   }
 
   if (selectedWeek) {
-    const closed = isWeekClosed(selectedWeek);
+    const closed = weekIsClosed(selectedWeek);
     const weekNum = parseInt(selectedWeek.week, 10);
     return (
       <Stack>

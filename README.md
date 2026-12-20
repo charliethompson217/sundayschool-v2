@@ -1,192 +1,108 @@
 # Sunday School v2
 
-Sunday School v2 is a football pool application built as a split system:
+Sunday School is an NFL Rank and File pool. Players rank their straight-up picks by confidence, make File picks on designated games, and spend earned Playoff Bucks on postseason wagers. The app calculates weekly, season, and playoff standings from submissions and ESPN game results.
 
-- An ESPN polling service that runs on a separate server and watches NFL schedule and score changes.
-- The web app and backend infrastructure run in AWS.
+## Run locally
 
-The ESPN polling service is mostly complete. The web app has a working ESPN ingest pipeline and a frontend shell showing the intended pool flow, but it still uses in-memory mock data and is not yet connected to the backend. Auth and user infrastructure are already in place.
-
-## What The App Does
-
-The app is centered around weekly football pool picks.
-
-- Players pick winners for each matchup.
-- Some games are ranked by confidence.
-- Some games are filed as unranked bonus picks.
-
-## Architecture Overview
-
-### ESPN service
-
-The Python service in `ESPN/` polls ESPN for:
-
-- season schedule changes
-- live game status updates
-- final scores
-
-It keeps local state in SQLite (`nfl_state.db`) and sends signed webhook payloads to AWS when schedule data changes or games become final.
-
-### AWS backend with SST
-
-SST provisions:
-
-- a Cognito user pool and identity pool for frontend auth
-- DynamoDB tables for ESPN game data, pool schedules and configurations, user points, and user metadata
-- an internal API for ESPN ingest
-- an API for the web client
-- a static site for the frontend
-
-The ingest route verifies an HMAC signature, validates the payload with Zod, and writes ESPN schedule and final score data into DynamoDB.
-
-### Frontend
-
-The frontend is a Vite + React + TypeScript app using Mantine, React Router, React Query, and AWS Amplify for Cognito authentication.
-
-Main user-facing areas:
-
-- `Home`
-- `Submit Picks`
-- `Results`
-- `Admin`
-- `Settings`
-
-## Prerequisites
-
-- Node.js and npm
-- Python 3
-- AWS credentials configured locally
-- SST CLI access through `npx sst`
-
-## Setup
-
-### 1. Install Node dependencies
+Use Node.js 24, npm, and an AWS profile with access to the target SST stage. The commands below use `pool-dev` in `us-east-2`. Set `AWS_PROFILE` to your AWS profile name.
 
 ```bash
-npm install
+npm ci
+export AWS_PROFILE=sundayschool
+export AWS_REGION=us-east-2
 ```
 
-### 2. Install Python dependencies
+For a new stage, set the webhook secret when prompted. Use the same value when configuring the ESPN monitor.
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r ESPN/requirements.txt
+npx sst secret set EspnWebhookSecret --stage pool-dev
 ```
-
-### 3. Git hooks
-
-This repo is configured with `simple-git-hooks` and `lint-staged`.
-
-On commit, the pre-commit hook runs:
-
-- `prettier --write`
-- `eslint --fix`
-
-against staged `js`, `jsx`, `ts`, `tsx`, `json`, `css`, and `md` files.
-
-If you need to install or refresh the local git hooks manually, run:
 
 ```bash
-npx simple-git-hooks
+npm run dev -- --stage pool-dev --mode=mono
 ```
 
-### 4. Configure the SST secret
+Open the URL printed by Vite, usually `http://localhost:5173`. SST provisions the stage's AWS resources, forwards Lambda requests to your machine, and provides the Cognito IDs and API URLs to Vite. Keep SST running while using the dev stage. If startup fails, add `--print-logs` to the dev command or check `.sst/log/sst.log`.
 
-Set the shared secret used by the ingest Lambda:
+Create an account in the app and confirm its email to submit picks and view results. To grant Admin access on a new stage, an AWS operator can set the Boolean `isAdmin` to `true` on that user's record in the stage's `UsersTable`.
+
+## Load ESPN games
+
+The Python monitor runs separately from SST. It tracks delivery in SQLite and sends signed schedule updates and final scores to the ingest API.
+
+From the repo root, create a virtual environment and a local stage configuration.
 
 ```bash
-npx sst secret set EspnWebhookSecret "<secret>" --stage <stage_name>
+python3 -m venv ESPN/venv
+source ESPN/venv/bin/activate
+python -m pip install -r ESPN/requirements.txt
+test -e ESPN/.env.pool-dev || cp ESPN/.env.example ESPN/.env.pool-dev
 ```
 
-Use the same secret value in the ESPN service environment as `NFL_WEBHOOK_SECRET`.
+Set these values in `ESPN/.env.pool-dev` before loading it into your shell.
 
-### 5. Deploy the SST app
+| Variable             | Value                                                                   |
+| -------------------- | ----------------------------------------------------------------------- |
+| `NFL_NOTIFY_URL`     | The stage's `IngestApiUrl` output with `/internal/espn-ingest` appended |
+| `NFL_WEBHOOK_SECRET` | The value of `EspnWebhookSecret` for the same stage                     |
+| `NFL_DB_FILE`        | A SQLite path for this stage, such as `nfl_state_pool_dev.db`           |
+
+Use a fresh SQLite path when repopulating a recreated stage so the monitor sends the games again.
 
 ```bash
-npm run deploy -- --stage <stage_name>
+set -a
+source ESPN/.env.pool-dev
+set +a
+
+# Backfill one season and exit.
+python ESPN/nfl_monitor.py 2025
 ```
 
-After deployment, note the `IngestApiUrl` output.
+The backfill also accepts an inclusive range such as `2023-2025`. Run `python ESPN/nfl_monitor.py` without arguments to monitor the current season continuously. For polling options and the example systemd service, see the [monitor documentation](ESPN/README.md).
 
-### 6. Configure the ESPN service environment
+## Run the pool
 
-The ESPN service needs these environment variables:
+### Regular season
 
-- `NFL_WEBHOOK_SECRET`: the same value stored in SST as `EspnWebhookSecret`
-- `NFL_NOTIFY_URL`: the deployed ingest URL (`<IngestApiUrl>/internal/espn-ingest`)
+1. Open **Admin → Schedule**, select the season and week, and review the draft created from ESPN data.
+2. Configure which games count for Rank or File, add holiday tags where appropriate, and set the submission window. Publish the week to make it available in **Submit Picks**.
+3. Rank picks close at the earlier of the configured deadline and the first Rank kickoff. Each File pick remains open until its own kickoff, so players can still submit File picks after Rank closes.
 
-Make sure these are loaded into the process environment before starting `ESPN/nfl_monitor.py`.
+**Results** includes the Weekly Leaderboard, Season Leaderboard, Weekly Picks, and Playoffs views. The API recalculates scores from the published schedule, saved picks, and available finals whenever it serves results. Edits to past picks appear on refresh once DynamoDB's index reflects the update. Season standings apply missed Rank credit to gaps between a player's first and most recent recorded submissions.
 
-### 7. Cognito values for the frontend
+### Playoffs
 
-The frontend uses these variables:
+1. In **Admin → Schedule → Playoffs**, open the round after ESPN confirms its matchups. Enter the circulated home spread for each game. A negative line favors the home team, and zero means pick’em.
+2. In the Wild Card round, select any players who dropped out of the pool. Set a betting deadline no later than the first kickoff and publish the round to lock the matchups, spreads, and betting window.
+3. Players place straight bets in **Submit Picks → Playoffs**. Four-game parlays are available in the Wild Card and Divisional rounds. Opening Playoff Bucks come from the completed regular season, including the File multipliers. Each later round uses the balance after the preceding round is final.
 
-- `VITE_USER_POOL_ID`
-- `VITE_USER_POOL_CLIENT_ID`
-- `VITE_IDENTITY_POOL_ID`
+**Results → Playoffs** reveals straight bets at their games’ kickoffs and a parlay once all four legs have kicked off. The leaderboard shows each winner's share of the playoff pot after the Super Bowl.
 
-When you run through SST, those values are injected by the stack configuration in `sst.config.ts`.
+## Code and tests
 
-## Running The App
+| Path                             | Purpose                                                             |
+| -------------------------------- | ------------------------------------------------------------------- |
+| [`src/`](src/)                   | Vite, React, and Mantine frontend with Cognito sign-in              |
+| [`functions/`](functions/)       | API Gateway Lambda handlers and DynamoDB access                     |
+| [`types/`](types/)               | Shared Zod schemas, deadline validation, and scoring logic          |
+| [`ESPN/`](ESPN/)                 | Python schedule and score monitor                                   |
+| [`sst.config.ts`](sst.config.ts) | Stage configuration for Cognito, DynamoDB, APIs, and static hosting |
 
-### Frontend and SST dev mode
+Run `npm test` for the full Vitest suite or `npm run test:watch` during development. Historical scoring tests replay 18 regular-season weeks and three playoff rounds from the anonymized [2025 fixture](tests/fixtures/2025-season.json). Separate tests cover Super Bowl settlement and tied winners. The test suite runs locally with Node.js.
+
+After initializing the SST stage, run `npm run build` to type-check the app and produce the static bundle. Use `npm run lint` to run ESLint and `npm run format` to format frontend source. Run `npx simple-git-hooks` to install the configured pre-commit hook.
+
+## Deploy
+
+Set the secret for the deployment stage and deploy with SST. This example uses `pool-prod`.
 
 ```bash
-npm run dev -- --stage <stage_name>
+npx sst secret set EspnWebhookSecret --stage pool-prod
+npm run deploy -- --stage pool-prod
 ```
 
-This starts the SST app and serves the frontend with Vite. Lamda requests are forwarded to your dev machine from AWS.
-
-### ESPN monitor service
-
-```bash
-python ESPN/nfl_monitor.py
-```
-
-Pass a year or range to backfill historical data:
-
-```bash
-python ESPN/nfl_monitor.py 2024
-python ESPN/nfl_monitor.py 2020-2025
-```
-
-## Running Tests
-
-Backend tests use Vitest and currently cover the ingest/auth/schema/DynamoDB helpers under `functions/`.
-
-Run all tests:
-
-```bash
-npm test
-```
-
-Run tests in watch mode:
-
-```bash
-npm run test:watch
-```
-
-## Useful Commands
-
-Lint:
-
-```bash
-npm run lint
-```
-
-Format frontend TypeScript files:
-
-```bash
-npm run format
-```
-
-Remove the deployed SST stack:
-
-```bash
-npm run remove -- --stage <stage_name>
-```
+Open the reported `SiteUrl` to use the deployed app. Configure the persistent ESPN monitor with that stage's `IngestApiUrl`, secret, and SQLite path.
 
 ## License
 
-MIT
+[MIT](LICENSE.txt)

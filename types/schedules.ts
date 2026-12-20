@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 import { EspnGameRecordSchema } from './espn';
 import { PickKindSchema } from './submissions';
+import { MatchupSchema } from './teams';
+
+export const HomeSpreadSchema = z.number().min(-99.5).max(99.5).multipleOf(0.5);
 
 // ── Admin POST/PUT body (Zod validation, Lambda handlers) ────────────────────
 //
@@ -22,6 +25,7 @@ export const PlayoffMetaInputSchema = MetaBaseInputSchema.extend({
   allow_straight_bets: z.boolean(),
   allow_parlay: z.boolean(),
   parlay_leg_count: z.number().int().positive(),
+  playoff_excluded_player_ids: z.array(z.string().min(1)).optional(),
 });
 
 const GameBaseInputSchema = z.object({
@@ -37,6 +41,7 @@ export const RegularGameInputSchema = GameBaseInputSchema.extend({
 
 export const PlayoffGameInputSchema = GameBaseInputSchema.extend({
   is_wagerable: z.boolean(),
+  home_spread: HomeSpreadSchema.nullable().optional(),
 });
 
 export const RegularWeekBodySchema = z.object({
@@ -75,6 +80,7 @@ const WeekMetaPayloadSchema = z.object({
   allow_straight_bets: z.boolean().optional(),
   allow_parlay: z.boolean().optional(),
   parlay_leg_count: z.number().optional(),
+  playoff_excluded_player_ids: z.array(z.string()).optional(),
 });
 
 const WeekMetaDynamoKeySchema = z.object({
@@ -92,11 +98,15 @@ const WeekMetaApiKeySchema = z.object({
 });
 
 /** Stored DynamoDB META item (GSI keys always present). */
-export const WeekMetaRecordSchema = WeekMetaDynamoKeySchema.merge(WeekMetaPayloadSchema);
+export const WeekMetaRecordSchema = WeekMetaDynamoKeySchema.merge(WeekMetaPayloadSchema).extend({
+  playoff_config_version: z.string().optional(),
+});
 export type WeekMetaRecord = z.infer<typeof WeekMetaRecordSchema>;
 
 /** GET list/detail meta (GSI keys may be omitted in JSON). */
-export const WeekMetaSchema = WeekMetaApiKeySchema.merge(WeekMetaPayloadSchema);
+export const WeekMetaSchema = WeekMetaApiKeySchema.merge(WeekMetaPayloadSchema).extend({
+  file_submission_closes_at: z.iso.datetime().optional(),
+});
 
 // ── Shared schedule game row (Dynamo GAME# item + API game before/after ESPN) ─
 
@@ -107,6 +117,8 @@ const ScheduleGamePayloadSchema = z.object({
   description: z.string().nullable().optional(),
   special_tag: z.string().nullable().optional(),
   is_wagerable: z.boolean().optional(),
+  home_spread: HomeSpreadSchema.nullable().optional(),
+  wager_matchup: MatchupSchema.optional(),
 });
 
 const ScheduleGameDynamoKeySchema = z.object({
