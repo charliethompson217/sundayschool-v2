@@ -18,6 +18,7 @@ import { IconCircleCheck, IconLock } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
 import { getWeekLineup } from '@/app/API/scheduleFunctions';
+import { useAuth } from '@/app/context/auth/useAuth';
 import type { WeekMeta } from '@/types/schedules';
 import type { GamePickDraft, RegularSeasonPicksSubmission, ScheduledMatchup, WeekLineup } from '@/types/submissions';
 import { getTeamName, type TeamID, type TeamSelection } from '@/types/teams';
@@ -54,6 +55,8 @@ type Props = {
 };
 
 export function RegularSeasonPicksForm({ weekMeta, onSubmit, existingSubmission }: Props) {
+  const { user } = useAuth();
+  const inactive = user?.isActive === false;
   const {
     data: lineup,
     isLoading: isLoadingLineup,
@@ -79,7 +82,9 @@ export function RegularSeasonPicksForm({ weekMeta, onSubmit, existingSubmission 
 
   return (
     <RegularSeasonPicksFormInner
+      key={inactive ? 'inactive' : 'active'}
       lineup={lineup}
+      inactive={inactive}
       onSubmit={onSubmit}
       existingSubmission={existingSubmission}
       now={now}
@@ -89,12 +94,13 @@ export function RegularSeasonPicksForm({ weekMeta, onSubmit, existingSubmission 
 
 type InnerProps = {
   lineup: WeekLineup;
+  inactive: boolean;
   onSubmit: (submission: RegularSeasonPicksSubmission) => Promise<void>;
   existingSubmission?: RegularSeasonPicksSubmission;
   now: number;
 };
 
-function RegularSeasonPicksFormInner({ lineup, onSubmit, existingSubmission, now }: InnerProps) {
+function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmission, now }: InnerProps) {
   const rankScheduled = lineup.scheduledMatchups.filter((sm) => sm.gameType === 'rank');
   const fileScheduled = lineup.scheduledMatchups.filter((sm) => sm.gameType === 'file');
 
@@ -104,7 +110,7 @@ function RegularSeasonPicksFormInner({ lineup, onSubmit, existingSubmission, now
   const openFileIds = new Set(
     fileScheduled.filter((game) => now < Date.parse(game.startsAt)).map((game) => game.gameId),
   );
-  const readOnly = !rankOpen && openFileIds.size === 0;
+  const readOnly = inactive || (!rankOpen && openFileIds.size === 0);
   const fileOnly = !readOnly && !rankOpen;
   const [requestedStep, setRequestedStep] = useState<FormStep>(1);
   const steps: FormStep[] = fileOnly ? [3, 'review'] : openFileIds.size > 0 ? [1, 2, 3, 'review'] : [1, 2, 'review'];
@@ -178,14 +184,15 @@ function RegularSeasonPicksFormInner({ lineup, onSubmit, existingSubmission, now
 
   const stepNum = steps.indexOf(step) + 1;
   const lockedFile = new Map(existingSubmission?.filedPicks.map((pick) => [pick.gameId, pick.winner]));
-  const reviewRank = rankOpen
-    ? rankedDrafts
-    : (existingSubmission?.rankedPicks ?? []).flatMap((pick) => {
-        const game = rankScheduled.find(({ gameId }) => gameId === pick.gameId);
-        return game ? [draftFromMatchup(game, pick.winner)] : [];
-      });
+  const reviewRank =
+    rankOpen && !readOnly
+      ? rankedDrafts
+      : (existingSubmission?.rankedPicks ?? []).flatMap((pick) => {
+          const game = rankScheduled.find(({ gameId }) => gameId === pick.gameId);
+          return game ? [draftFromMatchup(game, pick.winner)] : [];
+        });
   const reviewFile = filedDrafts.map((draft) =>
-    openFileIds.has(draft.gameId)
+    openFileIds.has(draft.gameId) && !readOnly
       ? draft
       : {
           ...draft,
@@ -217,7 +224,7 @@ function RegularSeasonPicksFormInner({ lineup, onSubmit, existingSubmission, now
           Rank picks are closed. File picks stay open until each game kicks off.
         </Alert>
       )}
-      {readOnly && (
+      {readOnly && !inactive && (
         <Alert icon={<IconLock size={16} />} color="orange" variant="light">
           Submissions are closed for Week {lineup.week}. You can view your picks below.
         </Alert>

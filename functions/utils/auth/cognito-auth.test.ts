@@ -108,7 +108,7 @@ describe('withAuth', () => {
   });
 
   it('calls the inner handler with the resolved user', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'user@test.com' });
+    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true });
     mockGetUserByEmail.mockResolvedValueOnce(mockUser);
     const inner = vi.fn().mockResolvedValue({ statusCode: 200, body: '{}' });
     const handler = withAuth(inner);
@@ -116,16 +116,31 @@ describe('withAuth', () => {
     expect(inner).toHaveBeenCalledWith(expect.anything(), mockUser);
   });
 
-  it('returns 403 when the user account is inactive', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'user@test.com' });
-    mockGetUserByEmail.mockResolvedValueOnce({ ...mockUser, isActive: false });
+  it('allows inactive players through authentication for read-only access', async () => {
+    const player = { ...mockUser, isActive: false };
+    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true });
+    mockGetUserByEmail.mockResolvedValueOnce(player);
+    const inner = vi.fn().mockResolvedValue({ statusCode: 200, body: '{}' });
+    const handler = withAuth(inner);
+    await handler(makeEvent('Bearer valid-token'));
+    expect(inner).toHaveBeenCalledWith(expect.anything(), player);
+  });
+
+  it('returns 403 when a non-player account is inactive', async () => {
+    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true });
+    mockGetUserByEmail.mockResolvedValueOnce({ ...mockUser, isActive: false, isPlayer: false });
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
     const res = (await handler(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
     expect(res.statusCode).toBe(403);
   });
 
   it('creates a user via safety-net when no DB record exists', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', given_name: 'New', family_name: 'User' });
+    mockVerify.mockResolvedValueOnce({
+      email: 'new@test.com',
+      email_verified: true,
+      given_name: 'New',
+      family_name: 'User',
+    });
     mockGetUserByEmail.mockResolvedValueOnce(null);
     mockCreateUser.mockResolvedValueOnce({ ...mockUser, email: 'new@test.com' });
     const inner = vi.fn().mockResolvedValue({ statusCode: 200, body: '{}' });
@@ -136,7 +151,7 @@ describe('withAuth', () => {
   });
 
   it('falls back to email prefix as username during safety-net creation', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@example.com' });
+    mockVerify.mockResolvedValueOnce({ email: 'new@example.com', email_verified: true });
     mockGetUserByEmail.mockResolvedValueOnce(null);
     mockCreateUser.mockResolvedValueOnce({ ...mockUser, email: 'new@example.com' });
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
@@ -145,11 +160,20 @@ describe('withAuth', () => {
   });
 
   it('returns 403 when safety-net user creation fails', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@test.com' });
+    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: true });
     mockGetUserByEmail.mockResolvedValueOnce(null);
     mockCreateUser.mockRejectedValueOnce(new Error('DB failure'));
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
     const res = (await handler(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
     expect(res.statusCode).toBe(403);
+  });
+
+  it('does not look up or create a profile for an unverified email', async () => {
+    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: false });
+    const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
+    const res = (await handler(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
+    expect(res.statusCode).toBe(401);
+    expect(mockGetUserByEmail).not.toHaveBeenCalled();
+    expect(mockCreateUser).not.toHaveBeenCalled();
   });
 });

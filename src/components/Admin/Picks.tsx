@@ -360,12 +360,11 @@ export default function Picks() {
 
   const userById = Object.fromEntries(users.map((u) => [u.id, u]));
   const players = users.filter((u) => u.isPlayer);
-  const submittedIds = new Set(Object.keys(submissions));
-  const notSubmitted = players.filter((u) => !submittedIds.has(u.id));
+  const notSubmitted = players.filter((u) => !Object.hasOwn(submissions, u.id));
 
-  function getUserName(userId: string): string {
+  function getUserName(userId: string, archivedUsername?: string): string {
     const u = userById[userId];
-    if (!u) return userId;
+    if (!u) return archivedUsername ?? userId;
     return `${u.firstName} ${u.lastName}`.trim() || u.username;
   }
 
@@ -393,7 +392,7 @@ export default function Picks() {
         </Text>
       ) : !isLoadingSubmissions && !isSubmissionsError ? (
         <Text c="dimmed" size="sm">
-          {submittedIds.size} of {players.length} players submitted
+          {players.length - notSubmitted.length} of {players.length} players submitted
         </Text>
       ) : null}
 
@@ -417,7 +416,7 @@ export default function Picks() {
       {selectedWeek && !isLoadingSubmissions && !isSubmissionsError && (
         <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
           {Object.entries(submissions).map(([userId, record]) => {
-            const name = getUserName(userId);
+            const name = getUserName(userId, record.archived_username);
             if (record.kind === 'regular') {
               return (
                 <RegularPicksCard
@@ -451,7 +450,7 @@ export default function Picks() {
       {selectedWeek &&
         !isLoadingSubmissions &&
         !isSubmissionsError &&
-        submittedIds.size === 0 &&
+        Object.keys(submissions).length === 0 &&
         players.length === 0 && (
           <Paper withBorder p="xl" radius="md" ta="center">
             <Text size="lg" fw={600} mb="xs">

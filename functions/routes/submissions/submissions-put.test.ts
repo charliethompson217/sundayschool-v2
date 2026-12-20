@@ -11,8 +11,7 @@ const {
   mockGetWeekGames,
   mockGetGamesByWeek,
   mockGetUserWeekPicks,
-  mockPutRegularSeasonPicks,
-  mockPutPicks,
+  mockSaveUserPicks,
   mockBuildRegularSeasonPicksItem,
   mockBuildPlayoffPicksItem,
 } = vi.hoisted(() => ({
@@ -35,8 +34,7 @@ const {
   mockGetWeekGames: vi.fn(),
   mockGetGamesByWeek: vi.fn(),
   mockGetUserWeekPicks: vi.fn(),
-  mockPutRegularSeasonPicks: vi.fn(),
-  mockPutPicks: vi.fn(),
+  mockSaveUserPicks: vi.fn(),
   mockBuildRegularSeasonPicksItem: vi.fn(),
   mockBuildPlayoffPicksItem: vi.fn(),
 }));
@@ -74,9 +72,8 @@ vi.mock('../results/playoff-season', () => ({
 }));
 
 vi.mock('../../db/picks/picks', () => ({
-  putPicks: mockPutPicks,
+  saveUserPicks: mockSaveUserPicks,
   getUserWeekPicks: mockGetUserWeekPicks,
-  putRegularSeasonPicks: mockPutRegularSeasonPicks,
   buildRegularSeasonPicksItem: mockBuildRegularSeasonPicksItem,
   buildPlayoffPicksItem: mockBuildPlayoffPicksItem,
 }));
@@ -172,18 +169,19 @@ function body(res: APIGatewayProxyStructuredResultV2) {
 describe('submissions-put handler', () => {
   beforeEach(() => {
     mockGetWeekMeta.mockResolvedValue(OPEN_META);
-    mockPutPicks.mockResolvedValue(undefined);
+    mockSaveUserPicks.mockResolvedValue('saved');
     mockGetWeekGames.mockResolvedValue([{ game_id: 'KC-BAL', include_in_rank: true }]);
     mockGetGamesByWeek.mockResolvedValue([
       { game_id: 'KC-BAL', home: 'BAL', away: 'KC', start_time: OPEN_META.submission_closes_at },
     ]);
     mockGetUserWeekPicks.mockResolvedValue(null);
-    mockPutRegularSeasonPicks.mockResolvedValue(undefined);
     mockBuildRegularSeasonPicksItem.mockImplementation((...args) => ({ ...REGULAR_PICKS_ITEM, picks: args[4] }));
     mockBuildPlayoffPicksItem.mockReturnValue(PLAYOFF_PICKS_ITEM);
   });
 
   afterEach(() => {
+    mockUser.isActive = true;
+    mockUser.isPlayer = true;
     vi.clearAllMocks();
   });
 
@@ -297,6 +295,27 @@ describe('submissions-put handler', () => {
 
   // ── Regular season picks ──────────────────────────────────────────────────
 
+  it.each([
+    ['2', 'regular', VALID_REGULAR_PICKS],
+    ['3', 'playoff', VALID_PLAYOFF_PICKS],
+  ])('rejects an inactive player submitting season type %s picks', async (seasonType, kind, picks) => {
+    mockUser.isActive = false;
+    const res = await invoke({ year: '2024', seasonType, week: '1' }, { kind, picks });
+    expect(res.statusCode).toBe(403);
+    expect(body(res).error).toMatch(/inactive/i);
+    expect(mockSaveUserPicks).not.toHaveBeenCalled();
+  });
+
+  it('rejects a regular-season write if the player became inactive after opening the form', async () => {
+    mockSaveUserPicks.mockResolvedValueOnce('inactive');
+    const res = await invoke(
+      { year: '2024', seasonType: '2', week: '1' },
+      { kind: 'regular', picks: VALID_REGULAR_PICKS },
+    );
+    expect(res.statusCode).toBe(403);
+    expect(mockSaveUserPicks).toHaveBeenCalledTimes(1);
+  });
+
   it('returns 200 and the picks item for valid regular season picks', async () => {
     const res = await invoke(
       { year: '2024', seasonType: '2', week: '1' },
@@ -317,8 +336,9 @@ describe('submissions-put handler', () => {
 
   it('conditionally writes regular picks using the current record version', async () => {
     await invoke({ year: '2024', seasonType: '2', week: '1' }, { kind: 'regular', picks: VALID_REGULAR_PICKS });
-    expect(mockPutRegularSeasonPicks).toHaveBeenCalledWith(
+    expect(mockSaveUserPicks).toHaveBeenCalledWith(
       'test-picks',
+      'test-users',
       expect.objectContaining({ picks: VALID_REGULAR_PICKS }),
       undefined,
     );
@@ -350,7 +370,6 @@ describe('submissions-put handler', () => {
   });
 
   it('preserves Rank and locked File picks during a late File update, including on a write retry', async () => {
-    const { ConditionalCheckFailedException } = await import('@aws-sdk/client-dynamodb');
     mockGetWeekMeta.mockResolvedValue(CLOSED_META);
     mockGetWeekGames.mockResolvedValue([
       { game_id: 'KC-BAL', include_in_rank: true },
@@ -365,9 +384,7 @@ describe('submissions-put handler', () => {
     const lockedPick = { gameId: 'BUF-NE', winner: 'NE' };
     const current = { ...REGULAR_PICKS_ITEM, picks: { ...VALID_REGULAR_PICKS, filedPicks: [lockedPick] } };
     mockGetUserWeekPicks.mockResolvedValueOnce(REGULAR_PICKS_ITEM).mockResolvedValueOnce(current);
-    mockPutRegularSeasonPicks.mockRejectedValueOnce(
-      new ConditionalCheckFailedException({ message: 'Changed', $metadata: {} }),
-    );
+    mockSaveUserPicks.mockResolvedValueOnce('conflict');
     const newPick = { gameId: 'NYG-PHI', winner: 'PHI' };
     const params = { year: '2024', seasonType: '2', week: '1' };
     const response = await invoke(params, { kind: 'regular', picks: { rankedPicks: [], filedPicks: [newPick] } });
@@ -424,9 +441,34 @@ describe('submissions-put handler', () => {
       expect(body(res).error).toMatch(/[Ii]nvalid/);
     });
 
-    it('calls putPicks with the correct table and item for playoff picks', async () => {
+    it('saves playoff picks using the picks and users tables', async () => {
       await invoke({ year: '2024', seasonType: '3', week: '1' }, { kind: 'playoff', picks: VALID_PLAYOFF_PICKS });
-      expect(mockPutPicks).toHaveBeenCalledWith('test-picks', PLAYOFF_PICKS_ITEM);
+      expect(mockSaveUserPicks).toHaveBeenCalledWith('test-picks', 'test-users', PLAYOFF_PICKS_ITEM);
+    });
+
+    it('rejects a playoff write if the player became inactive after opening the form', async () => {
+      mockSaveUserPicks.mockResolvedValueOnce('inactive');
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
+      );
+      expect(res.statusCode).toBe(403);
+      expect(mockSaveUserPicks).toHaveBeenCalledTimes(1);
+    });
+
+    it('persists picks for a non-player using their test budget', async () => {
+      mockUser.isPlayer = false;
+      const res = await invoke(
+        { year: '2024', seasonType: '3', week: '1' },
+        { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
+      );
+      expect(res.statusCode).toBe(200);
+      expect(mockBudget).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ isPlayer: false }),
+        expect.any(Number),
+      );
+      expect(mockSaveUserPicks).toHaveBeenCalledWith('test-picks', 'test-users', PLAYOFF_PICKS_ITEM);
     });
 
     it('rejects wagers over the round budget', async () => {
@@ -437,7 +479,7 @@ describe('submissions-put handler', () => {
       );
       expect(res.statusCode).toBe(422);
       expect(body(res).error).toMatch(/exceed/);
-      expect(mockPutPicks).not.toHaveBeenCalled();
+      expect(mockSaveUserPicks).not.toHaveBeenCalled();
     });
 
     it('uses the first actual kickoff when the published deadline is later', async () => {
@@ -447,14 +489,14 @@ describe('submissions-put handler', () => {
         { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
       );
       expect(res.statusCode).toBe(409);
-      expect(mockPutPicks).not.toHaveBeenCalled();
+      expect(mockSaveUserPicks).not.toHaveBeenCalled();
     });
 
     it('rejects teams outside the locked matchup', async () => {
       const picks = { ...VALID_PLAYOFF_PICKS, straightBets: [{ gameId: 'g1', winner: 'PHI', amount: 10 }] };
       const res = await invoke({ year: '2024', seasonType: '3', week: '1' }, { kind: 'playoff', picks });
       expect(res.statusCode).toBe(422);
-      expect(mockPutPicks).not.toHaveBeenCalled();
+      expect(mockSaveUserPicks).not.toHaveBeenCalled();
     });
 
     it('waits for the prior round to settle', async () => {
@@ -464,7 +506,7 @@ describe('submissions-put handler', () => {
         { kind: 'playoff', picks: VALID_PLAYOFF_PICKS },
       );
       expect(res.statusCode).toBe(409);
-      expect(mockPutPicks).not.toHaveBeenCalled();
+      expect(mockSaveUserPicks).not.toHaveBeenCalled();
     });
   });
 });

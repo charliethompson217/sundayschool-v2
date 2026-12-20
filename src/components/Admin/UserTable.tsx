@@ -2,10 +2,11 @@ import { useMemo, useState } from 'react';
 
 import { Avatar, Box, Chip, Stack, Typography } from '@mui/material';
 import type { GridColDef, GridRowSelectionModel } from '@mui/x-data-grid';
-import { Alert, Badge, Group } from '@mantine/core';
-import { useQuery } from '@tanstack/react-query';
+import { Alert, Badge, Button, Group, Modal, Text } from '@mantine/core';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { getUsers } from '@/app/API/adminFunctions';
+import { getUsers, setPlayerActive, setUserAdmin } from '@/app/API/adminFunctions';
+import { useAuth } from '@/app/context/auth/useAuth';
 import type { User } from '@/types/users';
 import GenericTable from '@/components/shared/GenericTable';
 
@@ -21,7 +22,17 @@ function getInitials(user: User): string {
   return `${user.firstName[0] ?? ''}${user.lastName[0] ?? ''}`.toUpperCase();
 }
 
+function getRole(user: User): string {
+  if (user.isSystemAdmin) return 'System Admin';
+  return user.isAdmin ? 'Admin' : 'Member';
+}
+
+type UserChange = { kind: 'role' | 'status'; user: User };
+
 export default function UserTable() {
+  const queryClient = useQueryClient();
+  const { user: currentUser, refreshUser } = useAuth();
+  const [target, setTarget] = useState<UserChange | null>(null);
   const [rowSelectionModel, setRowSelectionModel] = useState<GridRowSelectionModel>(() => ({
     type: 'include',
     ids: new Set(),
@@ -35,6 +46,27 @@ export default function UserTable() {
     queryKey: ['adminUsers'],
     queryFn: getUsers,
   });
+  const changeUser = useMutation({
+    mutationFn: ({ kind, user }: UserChange) =>
+      kind === 'role' ? setUserAdmin(user.id, !user.isAdmin) : setPlayerActive(user.id, !user.isActive),
+    onSuccess: (updated, change) => {
+      queryClient.setQueryData<User[]>(['adminUsers'], (current) =>
+        current?.map((user) => (user.id === updated.id ? updated : user)),
+      );
+      setTarget(null);
+      const isCurrentUser = updated.id === currentUser?.id;
+      if (isCurrentUser) void refreshUser();
+      if (!(isCurrentUser && change.kind === 'role')) {
+        void queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
+      }
+    },
+  });
+
+  function closeDialog() {
+    if (changeUser.isPending) return;
+    changeUser.reset();
+    setTarget(null);
+  }
 
   const columns = useMemo<GridColDef<User>[]>(
     () => [
@@ -88,13 +120,13 @@ export default function UserTable() {
       {
         field: 'role',
         headerName: 'Role',
-        minWidth: 130,
+        minWidth: 205,
         flex: 0.7,
-        valueGetter: (_value, row) => (row.isAdmin ? 'Admin' : 'Member'),
-        renderCell: ({ row }) => (
-          <Box sx={{ display: 'flex', alignItems: 'center', height: '100%', width: '100%' }}>
+        valueGetter: (_value, row) => getRole(row),
+        renderCell: ({ row, hasFocus }) => (
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, height: '100%', width: '100%' }}>
             <Chip
-              label={row.isAdmin ? 'Admin' : 'Member'}
+              label={getRole(row)}
               size="small"
               variant={row.isAdmin ? 'filled' : 'outlined'}
               sx={{
@@ -108,18 +140,30 @@ export default function UserTable() {
                   : 'var(--app-admin-table-member-role-border)',
               }}
             />
+            {!row.isSystemAdmin && (
+              <Button
+                size="compact-sm"
+                variant="light"
+                color={row.isAdmin ? 'red' : undefined}
+                tabIndex={hasFocus ? 0 : -1}
+                aria-label={`${row.isAdmin ? 'Remove admin access from' : 'Grant admin access to'} ${row.username}`}
+                onClick={() => setTarget({ kind: 'role', user: row })}
+              >
+                {row.isAdmin ? 'Remove Admin' : 'Grant Admin'}
+              </Button>
+            )}
           </Box>
         ),
       },
       {
         field: 'status',
         headerName: 'Status',
-        minWidth: 220,
+        minWidth: 255,
         flex: 1,
         sortable: false,
         valueGetter: (_value, row) =>
           [row.isActive ? 'Active' : 'Inactive', row.isVerified ? 'Verified' : 'Pending verification'].join(' '),
-        renderCell: ({ row }) => (
+        renderCell: ({ row, hasFocus }) => (
           <Box sx={{ display: 'flex', alignItems: 'center', height: '100%', width: '100%' }}>
             <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap" alignItems="center">
               <Chip
@@ -150,6 +194,17 @@ export default function UserTable() {
                   bgcolor: row.isVerified ? 'var(--app-admin-table-verified-bg)' : 'var(--app-admin-table-pending-bg)',
                 }}
               />
+              {row.isPlayer && (
+                <Button
+                  size="compact-sm"
+                  variant="light"
+                  tabIndex={hasFocus ? 0 : -1}
+                  aria-label={`${row.isActive ? 'Deactivate' : 'Activate'} player ${row.username}`}
+                  onClick={() => setTarget({ kind: 'status', user: row })}
+                >
+                  {row.isActive ? 'Deactivate' : 'Activate'}
+                </Button>
+              )}
             </Stack>
           </Box>
         ),
@@ -223,23 +278,69 @@ export default function UserTable() {
     </Group>
   );
 
+  const changingRole = target?.kind === 'role';
+  const removingAccess = changingRole ? target.user.isAdmin : target?.user.isActive;
+  const action = changingRole
+    ? removingAccess
+      ? 'Remove Admin'
+      : 'Grant Admin'
+    : removingAccess
+      ? 'Deactivate Player'
+      : 'Activate Player';
+
   return (
-    <GenericTable
-      tableId="admin-users"
-      title="Users"
-      description="Search, sort, select, and export the admin user list."
-      rows={users}
-      columns={columns}
-      loading={isLoading}
-      checkboxSelection
-      rowSelectionModel={rowSelectionModel}
-      onRowSelectionModelChange={setRowSelectionModel}
-      rowHeight={74}
-      defaultPageSize={10}
-      pageSizeOptions={[5, 10, 25]}
-      initialSort={{ field: 'createdAt', sort: 'desc' }}
-      csvFileName="admin-users"
-      headerRight={headerRight}
-    />
+    <>
+      <GenericTable
+        tableId="admin-users"
+        title="Users"
+        description="Search, sort, select, and export the admin user list."
+        rows={users}
+        columns={columns}
+        loading={isLoading}
+        checkboxSelection
+        rowSelectionModel={rowSelectionModel}
+        onRowSelectionModelChange={setRowSelectionModel}
+        rowHeight={74}
+        defaultPageSize={10}
+        pageSizeOptions={[5, 10, 25]}
+        initialSort={{ field: 'createdAt', sort: 'desc' }}
+        csvFileName="admin-users"
+        headerRight={headerRight}
+      />
+      <Modal opened={target !== null} onClose={closeDialog} title={action}>
+        {target && (
+          <Stack spacing={2}>
+            <Text>
+              {changingRole
+                ? removingAccess
+                  ? 'Remove admin access from'
+                  : 'Grant admin access to'
+                : removingAccess
+                  ? 'Deactivate'
+                  : 'Activate'}{' '}
+              <strong>{target.user.username}</strong> ({target.user.email})?
+            </Text>
+            {!changingRole && removingAccess && (
+              <Text size="sm" c="dimmed">
+                They can still view picks and results. Submissions will be paused.
+              </Text>
+            )}
+            {changeUser.isError && <Alert color="red">{changeUser.error.message}</Alert>}
+            <Group justify="flex-end">
+              <Button variant="default" onClick={closeDialog} disabled={changeUser.isPending}>
+                Cancel
+              </Button>
+              <Button
+                color={removingAccess ? 'red' : undefined}
+                loading={changeUser.isPending}
+                onClick={() => changeUser.mutate(target)}
+              >
+                {action}
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+    </>
   );
 }

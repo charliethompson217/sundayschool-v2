@@ -1,8 +1,6 @@
-import { Resource } from 'sst';
-
 import { scorePlayoffs } from '@/types/playoff-scoring';
 import type { PlayoffResultsResponse } from '@/types/results';
-import { getAllUsers } from '../../db/users/users';
+import { getPicksRoster } from '../../db/picks/player-picks';
 import { withAuth } from '../../utils/auth/cognito-auth';
 import { json, parsePathParams } from '../../utils/http';
 import { getPlayoffOpeningBalances, getPublicRound, getPublishedPlayoffRounds } from './playoff-season';
@@ -16,20 +14,18 @@ export const handler = withAuth(async (event, user) => {
   const rounds = await getPublishedPlayoffRounds(year);
   const wildcard = rounds.find(({ number }) => number === 1);
   if (!wildcard) return json(200, { status: 'waiting', rounds: [], players: [] } satisfies PlayoffResultsResponse);
-  const opening = await getPlayoffOpeningBalances(year, now, wildcard.meta);
+  const roster = await getPicksRoster();
+  const opening = await getPlayoffOpeningBalances(year, now, wildcard.meta, roster);
   if (!opening)
     return json(200, { status: 'regular-season', rounds: [], players: [] } satisfies PlayoffResultsResponse);
 
-  const [inputs, users] = await Promise.all([
-    Promise.all(rounds.map(({ meta, number }) => getPublicRound(meta, number, now))),
-    getAllUsers(Resource.UsersTable.name),
-  ]);
+  const playerIds = new Set(opening.balances.keys());
+  const inputs = await Promise.all(rounds.map(({ meta, number }) => getPublicRound(meta, number, now, playerIds)));
   const history = scorePlayoffs(opening.balances, inputs);
-  const names = new Map([...users.map((player) => [player.id, player.username] as const), ...opening.names]);
   const standings = [...history.balances]
     .map(([playerId, balance]) => ({
       playerId,
-      name: names.get(playerId) ?? playerId,
+      name: opening.names.get(playerId) ?? roster.get(playerId)?.username ?? playerId,
       openingBalance: opening.balances.get(playerId) ?? 0,
       balance,
       potShare: history.final ? (history.leaders.includes(playerId) ? 1 / history.leaders.length : 0) : null,

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks (hoisted before imports) ───────────────────────────────────────────
 
-const { mockUser, mockGetAllUsersWeekPicks } = vi.hoisted(() => ({
+const { mockUser, mockGetAllUsersWeekPicks, mockGetAllUsers } = vi.hoisted(() => ({
   mockUser: {
     id: 'admin-1',
     email: 'admin@test.com',
@@ -20,6 +20,7 @@ const { mockUser, mockGetAllUsersWeekPicks } = vi.hoisted(() => ({
     isPlayer: false,
   },
   mockGetAllUsersWeekPicks: vi.fn(),
+  mockGetAllUsers: vi.fn(),
 }));
 
 vi.mock('sst', () => ({
@@ -45,6 +46,7 @@ vi.mock('../../utils/auth/cognito-auth', () => ({
 vi.mock('../../db/picks/picks', () => ({
   getAllUsersWeekPicks: mockGetAllUsersWeekPicks,
 }));
+vi.mock('../../db/users/users', () => ({ getAllUsers: mockGetAllUsers }));
 
 import { handler } from './submissions-get';
 
@@ -93,6 +95,12 @@ function body(res: APIGatewayProxyStructuredResultV2) {
 describe('admin/submissions-get handler', () => {
   beforeEach(() => {
     mockGetAllUsersWeekPicks.mockResolvedValue([makePicksRecord('user-1'), makePicksRecord('user-2')]);
+    mockGetAllUsers.mockResolvedValue([
+      { id: 'user-1', isPlayer: true },
+      { id: 'user-2', isPlayer: true },
+      { id: 'user-only', isPlayer: true },
+      mockUser,
+    ]);
   });
 
   afterEach(() => {
@@ -146,6 +154,18 @@ describe('admin/submissions-get handler', () => {
     const submissions = body(res).submissions as Record<string, unknown>;
     expect(submissions['user-1']).toBeDefined();
     expect(submissions['user-2']).toBeDefined();
+  });
+
+  it('excludes test and unknown accounts but keeps historical picks from archived players', async () => {
+    mockGetAllUsersWeekPicks.mockResolvedValue([
+      makePicksRecord('user-1'),
+      { ...makePicksRecord(mockUser.id), archived_username: 'Developer' },
+      { ...makePicksRecord('archive-player'), archived_username: 'Alum' },
+      makePicksRecord('unknown'),
+    ]);
+    const res = await invoke({ year: '2024', seasonType: '2', week: '1' });
+    expect(res.statusCode).toBe(200);
+    expect(Object.keys(body(res).submissions as object)).toEqual(['user-1', 'archive-player']);
   });
 
   it('returns an empty submissions object when no picks have been submitted', async () => {

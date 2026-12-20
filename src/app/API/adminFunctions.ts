@@ -19,6 +19,30 @@ export async function getUsers(): Promise<User[]> {
   return UserSchema.array().parse(data.users);
 }
 
+export async function setUserAdmin(userId: string, isAdmin: boolean): Promise<User> {
+  const res = await authedFetch(`/admin/users/${encodeURIComponent(userId)}/admin`, {
+    method: isAdmin ? 'PUT' : 'DELETE',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const action = isAdmin ? 'grant' : 'remove';
+    throw new Error((data as { error?: string }).error ?? `Could not ${action} admin access (${res.status})`);
+  }
+  return UserSchema.parse((await res.json()).user);
+}
+
+export async function setPlayerActive(userId: string, isActive: boolean): Promise<User> {
+  const res = await authedFetch(`/admin/users/${encodeURIComponent(userId)}/active`, {
+    method: 'PUT',
+    body: JSON.stringify({ isActive }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error((data as { error?: string }).error ?? `Could not update player status (${res.status})`);
+  }
+  return UserSchema.parse((await res.json()).user);
+}
+
 // ── Schedule API ──────────────────────────────────────────────────────────────
 
 export async function getScheduleWeeks(filter?: { year?: string; seasonType?: string }): Promise<WeekMeta[]> {
@@ -56,7 +80,7 @@ export async function createScheduleWeek(
 
 // ── Picks API ─────────────────────────────────────────────────────────────────
 
-/** Fetch every user's picks for a specific week. Admin only. */
+/** Fetch pool players' picks for a specific week. Admin only. */
 export async function getAdminWeekSubmissions(
   year: string,
   seasonType: string,

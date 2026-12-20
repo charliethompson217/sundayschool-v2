@@ -156,6 +156,21 @@ export default $config({
       link: [usersTable, userPool, client],
     });
 
+    userApi.route('PUT /admin/users/{userId}/admin', {
+      handler: 'functions/routes/admin/users-admin.grant',
+      link: [usersTable, userPool, client],
+    });
+
+    userApi.route('DELETE /admin/users/{userId}/admin', {
+      handler: 'functions/routes/admin/users-admin.remove',
+      link: [usersTable, userPool, client],
+    });
+
+    userApi.route('PUT /admin/users/{userId}/active', {
+      handler: 'functions/routes/admin/users-active.handler',
+      link: [usersTable, userPool, client],
+    });
+
     userApi.route('GET /schedules', {
       handler: 'functions/routes/schedules/schedules-list.handler',
       link: [schedulesTable, espnGames, usersTable, userPool, client],

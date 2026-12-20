@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router-dom';
 import PlayOffs from '@/components/submissions/PlayOffs';
 import RegularSeason from '@/components/submissions/RegularSeason';
 import { getPublishedWeekMetas } from '@/app/API/scheduleFunctions';
+import { useAuth } from '@/app/context/auth/useAuth';
 import { isWeekClosed, isWeekNotYetOpen } from '@/components/submissions/weekUtils';
 import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { PickKind } from '@/types/submissions';
@@ -16,12 +17,23 @@ const phases: { label: string; value: PickKind }[] = [
 ];
 
 export default function SubmitPicksRoute() {
+  const { refreshUser } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedWeek = searchParams.get('week');
 
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [selectedWeek]);
+
+  useEffect(() => {
+    function refreshStatus() {
+      void refreshUser();
+    }
+
+    refreshStatus();
+    window.addEventListener('focus', refreshStatus);
+    return () => window.removeEventListener('focus', refreshStatus);
+  }, [refreshUser]);
 
   const schedule = useQuery({
     queryKey: ['publishedSchedules'],

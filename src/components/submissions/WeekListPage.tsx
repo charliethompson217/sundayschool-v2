@@ -5,6 +5,7 @@ import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 
+import { useAuth } from '@/app/context/auth/useAuth';
 import linkClasses from '@/components/shared/ScheduleLink.module.css';
 import { formatScheduleDate, getWeekLabel } from '@/components/shared/scheduleDisplay';
 import type { WeekMeta } from '@/types/schedules';
@@ -41,7 +42,17 @@ function getWeekStatus(meta: WeekMeta) {
   return Date.parse(meta.file_submission_closes_at ?? '') > Date.now() ? 'file-open' : 'closed';
 }
 
-function WeekRow({ meta, saved, to }: { meta: WeekMeta; saved: boolean; to: string }) {
+function WeekRow({
+  meta,
+  saved,
+  to,
+  readOnly = false,
+}: {
+  meta: WeekMeta;
+  saved: boolean;
+  to: string;
+  readOnly?: boolean;
+}) {
   const status = getWeekStatus(meta);
   const playoff = meta.kind === 'playoff';
   const upcoming = status === 'upcoming';
@@ -54,15 +65,16 @@ function WeekRow({ meta, saved, to }: { meta: WeekMeta; saved: boolean; to: stri
       ? meta.file_submission_closes_at
       : meta.submission_closes_at;
   const picks = playoff ? 'bets' : 'picks';
-  const action = closed
-    ? `View ${picks}`
-    : fileOnly
-      ? 'File picks'
-      : saved
-        ? `Edit ${picks}`
-        : playoff
-          ? 'Place bets'
-          : 'Make picks';
+  const action =
+    closed || readOnly
+      ? `View ${picks}`
+      : fileOnly
+        ? 'File picks'
+        : saved
+          ? `Edit ${picks}`
+          : playoff
+            ? 'Place bets'
+            : 'Make picks';
 
   const content = (
     <Group justify="space-between" gap="xs">
@@ -120,6 +132,11 @@ export default function WeekListPage<T>({
   isLoadingSubmissions,
   isErrorSubmissions,
 }: WeekListPageProps<T>) {
+  const { user } = useAuth();
+  const inactive = user?.isActive === false;
+  const inactiveNotice = inactive && (
+    <Alert color="orange">Your player status is inactive. You can view saved picks and results.</Alert>
+  );
   const [showPast, setShowPast] = useState<boolean | null>(null);
   const {
     data: weekMetas,
@@ -147,6 +164,7 @@ export default function WeekListPage<T>({
           </Text>
         </Group>
         {selected && <Title order={2}>{getWeekLabel(selected)}</Title>}
+        {inactiveNotice}
         {isPending ? (
           <Loader aria-label="Loading schedule" />
         ) : isError && !weekMetas ? (
@@ -166,7 +184,7 @@ export default function WeekListPage<T>({
               onSubmit: (submission) =>
                 submitPicks(year, Number(selected.season_type), Number(selected.week), submission),
               existingSubmission: submissions[Number(selected.week)],
-              readOnly: selectedStatus === 'closed',
+              readOnly: inactive || selectedStatus === 'closed',
             })}
           </Fragment>
         )}
@@ -184,7 +202,13 @@ export default function WeekListPage<T>({
 
   function renderRow(meta: WeekMeta) {
     return (
-      <WeekRow key={meta.week} meta={meta} saved={Boolean(submissions[Number(meta.week)])} to={weekLink(meta.week)} />
+      <WeekRow
+        key={meta.week}
+        meta={meta}
+        saved={Boolean(submissions[Number(meta.week)])}
+        to={weekLink(meta.week)}
+        readOnly={inactive}
+      />
     );
   }
 
@@ -193,6 +217,7 @@ export default function WeekListPage<T>({
       <Title order={2} size="h3">
         {playoff ? 'Playoff rounds' : 'Regular season weeks'}
       </Title>
+      {inactiveNotice}
       {openWeeks.length ? (
         <Stack gap="xs">{openWeeks.map(renderRow)}</Stack>
       ) : (

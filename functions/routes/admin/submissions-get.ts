@@ -3,20 +3,22 @@ import { Resource } from 'sst';
 
 import { withAdmin } from '../../utils/auth/cognito-auth';
 import { getAllUsersWeekPicks } from '../../db/picks/picks';
+import { filterPlayerPicks, getPicksRoster } from '../../db/picks/player-picks';
 import { json, parsePathParams } from '../../utils/http';
 
 // GET /admin/submissions/{year}/{seasonType}/{week}
 //
-// Returns every user's picks for the requested week, keyed by userId.
+// Returns pool players' picks for the requested week, keyed by userId.
 export const handler = withAdmin(async (event: APIGatewayProxyEventV2) => {
   const pathResult = parsePathParams(event, 'year', 'seasonType', 'week');
   if (!pathResult.ok) return pathResult.response;
   const { year, seasonType, week } = pathResult.params;
 
-  const tableName = Resource.PicksTable.name;
-  const records = await getAllUsersWeekPicks(tableName, year, seasonType, week);
-
-  const byUserId = Object.fromEntries(records.map((r) => [r.userId, r]));
+  const [records, roster] = await Promise.all([
+    getAllUsersWeekPicks(Resource.PicksTable.name, year, seasonType, week),
+    getPicksRoster(),
+  ]);
+  const byUserId = Object.fromEntries(filterPlayerPicks(records, roster).map((record) => [record.userId, record]));
 
   return json(200, { submissions: byUserId });
 });

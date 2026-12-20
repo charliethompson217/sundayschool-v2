@@ -21,10 +21,10 @@ vi.mock('../db/users/users', () => ({
 
 import { handler } from './cognito-post-confirmation';
 
-function makeEvent(triggerSource: string, attrs: Record<string, string>): PostConfirmationTriggerEvent {
+function makeEvent(triggerSource: string, attrs: Record<string, string | boolean>): PostConfirmationTriggerEvent {
   return {
     triggerSource,
-    request: { userAttributes: attrs },
+    request: { userAttributes: { email_verified: 'true', ...attrs } },
     response: {},
   } as unknown as PostConfirmationTriggerEvent;
 }
@@ -50,6 +50,12 @@ describe('cognito-post-confirmation handler', () => {
     expect(mockGetUserByEmail).not.toHaveBeenCalled();
   });
 
+  it('does not create a user when email verification is missing', async () => {
+    const event = makeEvent('PostConfirmation_ConfirmSignUp', { email: 'a@b.com', email_verified: 'false' });
+    await expect(handler(event)).resolves.toBe(event);
+    expect(mockCreateUser).not.toHaveBeenCalled();
+  });
+
   it('skips createUser and returns event when the user already exists', async () => {
     mockGetUserByEmail.mockResolvedValueOnce({ id: 'u1', email: 'a@b.com' });
     const event = makeEvent('PostConfirmation_ConfirmSignUp', { email: 'a@b.com' });
@@ -63,6 +69,7 @@ describe('cognito-post-confirmation handler', () => {
     mockCreateUser.mockResolvedValueOnce({ id: 'u2', email: 'new@example.com' });
     const event = makeEvent('PostConfirmation_ConfirmSignUp', {
       email: 'new@example.com',
+      email_verified: true,
       given_name: 'New',
       family_name: 'User',
       preferred_username: 'newuser',

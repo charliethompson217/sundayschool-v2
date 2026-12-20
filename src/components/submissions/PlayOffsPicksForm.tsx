@@ -22,6 +22,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getPlayOffsWeekGames, type PlayoffWageableGame } from '@/app/API/scheduleFunctions';
 import { getWeekLabel } from '@/components/shared/scheduleDisplay';
 import { getPlayoffBudget } from '@/app/API/scoreFunctions';
+import { useAuth } from '@/app/context/auth/useAuth';
 import { getPlayoffRules } from '@/types/playoff-schedule';
 import { playoffBudgetMessages } from '@/types/results';
 import type { WeekMeta } from '@/types/schedules';
@@ -185,24 +186,28 @@ type Props = {
 };
 
 export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, readOnly = false }: Props) {
+  const { user } = useAuth();
+  const inactive = user?.isActive === false;
   const schedule = useQuery({
     queryKey: ['playoffsWeekGames', weekMeta.year, weekMeta.season_type, weekMeta.week],
     queryFn: () => getPlayOffsWeekGames(weekMeta),
     refetchInterval: 30_000,
   });
   const budget = useQuery({
-    queryKey: ['playoffBudget', weekMeta.year, weekMeta.week],
+    queryKey: ['playoffBudget', user?.id, weekMeta.year, weekMeta.week],
     queryFn: () => getPlayoffBudget(weekMeta.year, weekMeta.week),
+    enabled: user?.isActive === true,
     refetchInterval: 30_000,
   });
 
-  if (schedule.isPending || budget.isPending) return <Loader aria-label="Loading playoff bets" />;
+  if (schedule.isPending) return <Loader aria-label="Loading playoff bets" />;
   if (schedule.isError) return <Alert color="red">Failed to load the round. Please try again.</Alert>;
   const { closed, games, hasConfirmedMatchups } = schedule.data;
   if (!games.length) return <Alert>The commissioner has yet to publish spreads for these games.</Alert>;
-  const locked = readOnly || closed;
-  const balance = budget.data?.status === 'ready' ? budget.data.balance : null;
+  const locked = inactive || readOnly || closed;
+  const balance = !inactive && budget.data?.status === 'ready' ? budget.data.balance : null;
   if (!locked) {
+    if (budget.isPending) return <Loader aria-label="Loading playoff bets" />;
     if (!hasConfirmedMatchups) return <Alert>The commissioner needs to confirm the matchups for this round.</Alert>;
     if (budget.isError) return <Alert color="red">Failed to load your Playoff Bucks. Please try again.</Alert>;
     if (budget.data.status !== 'ready') return <Alert>{playoffBudgetMessages[budget.data.status]}</Alert>;
@@ -216,6 +221,7 @@ export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, read
       onSubmit={onSubmit}
       existingSubmission={existingSubmission}
       readOnly={locked}
+      inactive={inactive}
       playoffsBucks={balance}
     />
   );
@@ -229,6 +235,7 @@ type InnerProps = {
   onSubmit: (submission: PlayOffsPicksSubmission) => Promise<void>;
   existingSubmission?: PlayOffsPicksSubmission;
   readOnly?: boolean;
+  inactive: boolean;
   playoffsBucks: number | null;
 };
 
@@ -272,6 +279,7 @@ function PlayOffsPicksFormInner({
   onSubmit,
   existingSubmission,
   readOnly = false,
+  inactive,
   playoffsBucks,
 }: InnerProps) {
   const { allowStraightBets: allowStraight, parlayLegCount } = getPlayoffRules(weekMeta);
@@ -404,7 +412,7 @@ function PlayOffsPicksFormInner({
 
     return (
       <Stack>
-        {readOnly && (
+        {readOnly && !inactive && (
           <Alert icon={<IconLock size={16} />} color="orange" variant="light">
             Submissions are closed for {roundLabel}. You can view your bets below.
           </Alert>

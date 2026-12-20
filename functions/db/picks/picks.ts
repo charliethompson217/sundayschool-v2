@@ -1,6 +1,8 @@
-import { GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
+import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 
 import { buildWeekPk, getDocClient } from '../client';
+import { buildUserKey } from '../users/users';
 import {
   PicksRecordSchema,
   type PickKind,
@@ -168,23 +170,49 @@ export async function getAllUsersWeekPicks(
 
 // ── Write operations ──────────────────────────────────────────────────────────
 
-/** Upsert a picks record (overwrites any prior submission for that user+week). */
-export async function putPicks(tableName: string, item: PicksRecord): Promise<void> {
-  await getDocClient().send(new PutCommand({ TableName: tableName, Item: item }));
-}
-
-/** Reject writes based on an older submission so concurrent File edits cannot overwrite each other. */
-export async function putRegularSeasonPicks(
+/** Check eligibility at commit time and preserve concurrent regular-season File edits. */
+export async function saveUserPicks(
   tableName: string,
-  item: RegularSeasonPicksRecord,
-  previousSubmittedAt: string | undefined,
-): Promise<void> {
-  await getDocClient().send(
-    new PutCommand({
-      TableName: tableName,
-      Item: item,
-      ConditionExpression: previousSubmittedAt === undefined ? 'attribute_not_exists(pk)' : 'submitted_at = :previous',
-      ExpressionAttributeValues: previousSubmittedAt === undefined ? undefined : { ':previous': previousSubmittedAt },
-    }),
-  );
+  usersTable: string,
+  item: PicksRecord,
+  previousSubmittedAt?: string,
+): Promise<'saved' | 'inactive' | 'conflict'> {
+  const put = { TableName: tableName, Item: item };
+  const versionCheck =
+    previousSubmittedAt === undefined
+      ? { ConditionExpression: 'attribute_not_exists(pk)' }
+      : {
+          ConditionExpression: 'submitted_at = :previous',
+          ExpressionAttributeValues: { ':previous': previousSubmittedAt },
+        };
+  try {
+    await getDocClient().send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            ConditionCheck: {
+              TableName: usersTable,
+              Key: buildUserKey(item.userId),
+              ConditionExpression: 'attribute_exists(pk) AND (attribute_not_exists(isActive) OR isActive = :active)',
+              ExpressionAttributeValues: { ':active': true },
+            },
+          },
+          { Put: item.kind === 'regular' ? { ...put, ...versionCheck } : put },
+        ],
+      }),
+    );
+    return 'saved';
+  } catch (error) {
+    if (error instanceof TransactionCanceledException) {
+      const [account, picks] = error.CancellationReasons ?? [];
+      if (account?.Code === 'ConditionalCheckFailed') return 'inactive';
+      if (
+        picks?.Code === 'ConditionalCheckFailed' ||
+        error.CancellationReasons?.some(({ Code }) => Code === 'TransactionConflict')
+      ) {
+        return 'conflict';
+      }
+    }
+    throw error;
+  }
 }

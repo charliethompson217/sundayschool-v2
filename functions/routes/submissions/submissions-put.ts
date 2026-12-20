@@ -1,4 +1,3 @@
-import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { Resource } from 'sst';
 
@@ -13,15 +12,17 @@ import {
   buildRegularSeasonPicksItem,
   buildPlayoffPicksItem,
   getUserWeekPicks,
-  putPicks,
-  putRegularSeasonPicks,
+  saveUserPicks,
 } from '../../db/picks/picks';
 import { getWeekGames, getWeekMeta } from '../../db/schedules/schedules';
 import { withAuth } from '../../utils/auth/cognito-auth';
 import { json, parsePathParams, parseJsonBody } from '../../utils/http';
 import { getPlayoffBudget, getPlayoffRoundGames } from '../results/playoff-season';
 
+const inactiveResponse = () => json(403, { error: 'Inactive players cannot submit or update picks.' });
+
 export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
+  if (!user.isActive) return inactiveResponse();
   const pathResult = parsePathParams(event, 'year', 'seasonType', 'week');
   if (!pathResult.ok) return pathResult.response;
   const { year, seasonType, week } = pathResult.params;
@@ -48,16 +49,13 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
   if (body.kind !== meta.kind) return json(422, { error: 'Pick kind must match the scheduled week' });
 
   const tableName = Resource.PicksTable.name;
+  const usersTable = Resource.UsersTable.name;
   if (body.kind === 'playoff') {
-    if (!user.isPlayer) return json(403, { error: 'Playoff bets are available to pool players.' });
     const parsed = PlayOffsPicksSubmissionSchema.safeParse(body.picks);
     if (!parsed.success) {
       return json(422, { error: 'Invalid playoff picks', details: parsed.error.flatten() });
     }
-    const [games, budget] = await Promise.all([
-      getPlayoffRoundGames(meta),
-      getPlayoffBudget(meta, user.id, Date.now()),
-    ]);
+    const [games, budget] = await Promise.all([getPlayoffRoundGames(meta), getPlayoffBudget(meta, user, Date.now())]);
     const closes = getPlayoffDeadline(meta, games);
     if (Date.now() >= closes || games.some(({ score }) => score !== null)) {
       return json(409, { error: 'This playoff round has locked.' });
@@ -75,7 +73,9 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
       return json(422, { error: error.message });
     }
     const item = buildPlayoffPicksItem(user.id, year, seasonType, week, parsed.data);
-    await putPicks(tableName, item);
+    const saved = await saveUserPicks(tableName, usersTable, item);
+    if (saved === 'inactive') return inactiveResponse();
+    if (saved === 'conflict') return json(409, { error: 'Your bets could not be saved. Please try again.' });
     return json(200, { picks: item });
   }
 
@@ -110,12 +110,9 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
     const previousVersion = Date.parse(existing?.submitted_at ?? '');
     const version = Number.isFinite(previousVersion) ? Math.max(now, previousVersion + 1) : now;
     item.submitted_at = new Date(version).toISOString();
-    try {
-      await putRegularSeasonPicks(tableName, item, existing?.submitted_at);
-      return json(200, { picks: item });
-    } catch (error) {
-      if (!(error instanceof ConditionalCheckFailedException)) throw error;
-    }
+    const saved = await saveUserPicks(tableName, usersTable, item, existing?.submitted_at);
+    if (saved === 'inactive') return inactiveResponse();
+    if (saved === 'saved') return json(200, { picks: item });
   }
   return json(409, { error: 'Your picks changed during submission. Please try again.' });
 });

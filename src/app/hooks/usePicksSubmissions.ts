@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { useAuth } from '@/app/context/auth/useAuth';
+
 interface UsePicksSubmissionsConfig<T> {
   queryKey: string;
   year: number;
@@ -9,11 +11,13 @@ interface UsePicksSubmissionsConfig<T> {
 
 export function usePicksSubmissions<T>({ queryKey, year, getFn, submitFn }: UsePicksSubmissionsConfig<T>) {
   const queryClient = useQueryClient();
-  const fullQueryKey = [queryKey, year] as const;
+  const { user } = useAuth();
+  const fullQueryKey = [queryKey, user?.id, year] as const;
 
   const query = useQuery({
     queryKey: fullQueryKey,
     queryFn: () => getFn(year),
+    enabled: user !== null,
   });
 
   const mutation = useMutation({

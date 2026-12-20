@@ -1,45 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
+import { GetCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 // ── Mocks (hoisted before imports) ───────────────────────────────────────────
 
-const { MockConditionalCheckFailedException, mockSend } = vi.hoisted(() => {
-  class MockConditionalCheckFailedException extends Error {
-    constructor() {
-      super('ConditionalCheckFailed');
-      this.name = 'ConditionalCheckFailedException';
-    }
-  }
-  return {
-    MockConditionalCheckFailedException,
-    mockSend: vi.fn().mockResolvedValue({}),
-  };
-});
+const mockSend = vi.hoisted(() => vi.fn());
 
-vi.mock('@aws-sdk/client-dynamodb', () => ({
-  DynamoDBClient: class MockDynamoDBClient {},
-  ConditionalCheckFailedException: MockConditionalCheckFailedException,
-}));
+vi.mock('../client', () => ({ getDocClient: () => ({ send: mockSend }) }));
 
-vi.mock('@aws-sdk/lib-dynamodb', () => {
-  const makeCmd = () =>
-    class {
-      readonly input: unknown;
-      constructor(input: unknown) {
-        this.input = input;
-      }
-    };
-  return {
-    DynamoDBDocumentClient: { from: vi.fn().mockReturnValue({ send: mockSend }) },
-    PutCommand: makeCmd(),
-    GetCommand: makeCmd(),
-    QueryCommand: makeCmd(),
-    ScanCommand: makeCmd(),
-    DeleteCommand: makeCmd(),
-    UpdateCommand: makeCmd(),
-  };
-});
-
-import { createUser, getUserByEmail, getUserById, getAllUsers } from './users';
+import { createUser, getUserByEmail, getUserById, getAllUsers, setAdmin, setPlayerActive } from './users';
 
 const TABLE = 'test-users';
 
@@ -67,7 +36,7 @@ describe('createUser', () => {
     mockSend.mockResolvedValue({});
   });
 
-  it('returns a User with correct defaults', async () => {
+  it('gives both roles to the first account on an empty table', async () => {
     const user = await createUser(TABLE, {
       email: 'Test@Example.com',
       username: 'tester',
@@ -78,8 +47,8 @@ describe('createUser', () => {
     expect(user.username).toBe('tester');
     expect(user.firstName).toBe('Test');
     expect(user.lastName).toBe('User');
-    expect(user.isAdmin).toBe(false);
-    expect(user.isSystemAdmin).toBe(false);
+    expect(user.isAdmin).toBe(true);
+    expect(user.isSystemAdmin).toBe(true);
     expect(user.isActive).toBe(true);
     expect(user.isVerified).toBe(true);
     expect(user.isPlayer).toBe(true);
@@ -87,21 +56,50 @@ describe('createUser', () => {
     expect(user.id).toBeDefined();
   });
 
-  it('sends a PutCommand with attribute_not_exists condition', async () => {
-    await createUser(TABLE, { email: 'a@b.com', username: 'a', firstName: 'A', lastName: 'B' });
-    const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
-    expect(cmd.input.TableName).toBe(TABLE);
-    expect(cmd.input.ConditionExpression).toBe('attribute_not_exists(pk)');
+  it('atomically creates the profile, the email lookup and the one-time bootstrap record', async () => {
+    const user = await createUser(TABLE, { email: 'a@b.com', username: 'a', firstName: 'A', lastName: 'B' });
+    const transaction = mockSend.mock.calls[2][0] as TransactWriteCommand;
+    expect(transaction).toBeInstanceOf(TransactWriteCommand);
+    const puts = transaction.input.TransactItems?.map(({ Put }) => Put);
+    expect(puts).toHaveLength(3);
+    for (const put of puts ?? []) {
+      expect(put).toMatchObject({ TableName: TABLE, ConditionExpression: 'attribute_not_exists(pk)' });
+    }
+    expect(puts?.map((put) => put?.Item)).toMatchObject([
+      { pk: `USER#${user.id}`, sk: '#META', gsi1pk: 'EMAIL#a@b.com', gsi1sk: 'EMAIL#a@b.com', isSystemAdmin: true },
+      { pk: 'EMAIL#a@b.com', sk: '#LOOKUP', userId: user.id },
+      { pk: 'SYSTEM', sk: 'FIRST_USER' },
+    ]);
   });
 
-  it('sets pk as USER#<uuid>, sk as #META, and gsi1pk as EMAIL#<email>', async () => {
-    await createUser(TABLE, { email: 'a@b.com', username: 'a', firstName: 'A', lastName: 'B' });
-    const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
-    const item = cmd.input.Item as Record<string, string>;
-    expect(item.pk).toMatch(/^USER#/);
-    expect(item.sk).toBe('#META');
-    expect(item.gsi1pk).toBe('EMAIL#a@b.com');
-    expect(item.gsi1sk).toBe('EMAIL#a@b.com');
+  it('keeps a new account on a legacy table a member', async () => {
+    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [baseItem] });
+    const user = await createUser(TABLE, { email: 'a@b.com', username: 'a', firstName: 'A', lastName: 'B' });
+    expect(user).toMatchObject({ isAdmin: false, isSystemAdmin: false });
+    expect((mockSend.mock.calls[1][0] as ScanCommand).input.ConsistentRead).toBe(true);
+  });
+
+  it('retries as a member if a concurrent signup wins the bootstrap transaction', async () => {
+    mockSend
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(
+        new TransactionCanceledException({
+          message: 'Bootstrap record already exists',
+          $metadata: {},
+          CancellationReasons: [{ Code: 'ConditionalCheckFailed' }],
+        }),
+      );
+    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({});
+    mockSend.mockResolvedValueOnce({ Item: { pk: 'SYSTEM', sk: 'FIRST_USER' } });
+    const user = await createUser(TABLE, { email: 'a@b.com', username: 'a', firstName: 'A', lastName: 'B' });
+    expect(user).toMatchObject({ isAdmin: false, isSystemAdmin: false });
+    const [first, second] = mockSend.mock.calls
+      .map(([command]) => command)
+      .filter((command) => command instanceof TransactWriteCommand);
+    expect(first.input.TransactItems).toHaveLength(3);
+    expect(second.input.TransactItems).toHaveLength(2);
+    expect(second.input.TransactItems?.[0].Put?.Item).toMatchObject({ isAdmin: false, isSystemAdmin: false });
   });
 
   it('stores phone when provided', async () => {
@@ -120,11 +118,18 @@ describe('createUser', () => {
     expect(user.phone).toBeNull();
   });
 
-  it('throws a descriptive error when the PK already exists', async () => {
-    mockSend.mockRejectedValueOnce(new MockConditionalCheckFailedException());
-    await expect(createUser(TABLE, { email: 'a@b.com', username: 'a', firstName: 'A', lastName: 'B' })).rejects.toThrow(
-      'already exists',
+  it('resolves a simultaneous confirmation of the same email to the profile already created', async () => {
+    mockSend.mockResolvedValueOnce({ Item: { pk: 'SYSTEM', sk: 'FIRST_USER' } }).mockRejectedValueOnce(
+      new TransactionCanceledException({
+        message: 'Email lookup already exists',
+        $metadata: {},
+        CancellationReasons: [{ Code: 'ConditionalCheckFailed' }],
+      }),
     );
+    mockSend.mockResolvedValueOnce({ Item: { userId: baseItem.id } }).mockResolvedValueOnce({ Item: baseItem });
+    await expect(
+      createUser(TABLE, { email: baseItem.email, username: 'a', firstName: 'A', lastName: 'B' }),
+    ).resolves.toEqual(baseItem);
   });
 
   it('rethrows non-conditional errors unchanged', async () => {
@@ -144,32 +149,106 @@ describe('getUserByEmail', () => {
   });
 
   it('returns a User when the item is found', async () => {
-    mockSend.mockResolvedValueOnce({ Items: [baseItem] });
+    mockSend.mockResolvedValueOnce({ Item: { userId: baseItem.id } }).mockResolvedValueOnce({ Item: baseItem });
     const result = await getUserByEmail(TABLE, 'user@test.com');
     expect(result?.id).toBe('u1');
     expect(result?.email).toBe('user@test.com');
   });
 
   it('returns null when no item is found', async () => {
-    mockSend.mockResolvedValueOnce({ Items: [] });
+    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [] });
     const result = await getUserByEmail(TABLE, 'missing@test.com');
     expect(result).toBeNull();
   });
 
   it('queries GSI1 with a lowercased EMAIL# key', async () => {
-    mockSend.mockResolvedValueOnce({ Items: [] });
+    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [] });
     await getUserByEmail(TABLE, 'Upper@Example.COM');
-    const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
+    const lookup = mockSend.mock.calls[0][0] as GetCommand;
+    expect(lookup.input).toMatchObject({ Key: { pk: 'EMAIL#upper@example.com', sk: '#LOOKUP' }, ConsistentRead: true });
+    const cmd = mockSend.mock.calls[1][0] as { input: Record<string, unknown> };
     expect(cmd.input.IndexName).toBe('gsi1');
     const values = cmd.input.ExpressionAttributeValues as Record<string, string>;
     expect(Object.values(values)).toContain('EMAIL#upper@example.com');
   });
 
-  it('maps boolean fields correctly', async () => {
-    mockSend.mockResolvedValueOnce({ Items: [{ ...baseItem, isAdmin: true, isPlayer: false }] });
+  it('reads the current profile when the legacy email index is stale', async () => {
+    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [baseItem] });
+    mockSend.mockResolvedValueOnce({ Item: { ...baseItem, isAdmin: true, isPlayer: false } });
     const result = await getUserByEmail(TABLE, 'user@test.com');
     expect(result?.isAdmin).toBe(true);
     expect(result?.isPlayer).toBe(false);
+  });
+});
+
+describe('setAdmin', () => {
+  beforeEach(() => {
+    mockSend.mockReset();
+  });
+
+  it('grants only the ordinary admin role', async () => {
+    mockSend.mockResolvedValueOnce({ Attributes: { ...baseItem, isAdmin: true } });
+    const result = await setAdmin(TABLE, baseItem.id, true);
+    expect(result).toMatchObject({ status: 'updated', user: { isAdmin: true, isSystemAdmin: false } });
+    const cmd = mockSend.mock.calls[0][0] as UpdateCommand;
+    expect(cmd.input).toMatchObject({
+      TableName: TABLE,
+      Key: { pk: `USER#${baseItem.id}`, sk: '#META' },
+      ConditionExpression: 'attribute_exists(pk)',
+      UpdateExpression: 'SET isAdmin = :admin, updatedAt = :now',
+      ExpressionAttributeValues: { ':admin': true },
+    });
+  });
+
+  it('revokes ordinary admin access only when the stored account is not a system admin', async () => {
+    mockSend.mockResolvedValueOnce({ Attributes: baseItem });
+    const result = await setAdmin(TABLE, baseItem.id, false);
+    expect(result).toMatchObject({ status: 'updated', user: { isAdmin: false, isSystemAdmin: false } });
+    const cmd = mockSend.mock.calls[0][0] as UpdateCommand;
+    expect(cmd.input).toMatchObject({
+      ConditionExpression: 'attribute_exists(pk) AND (attribute_not_exists(isSystemAdmin) OR isSystemAdmin = :admin)',
+      UpdateExpression: 'SET isAdmin = :admin, updatedAt = :now',
+      ExpressionAttributeValues: { ':admin': false },
+      ReturnValuesOnConditionCheckFailure: 'ALL_OLD',
+    });
+  });
+
+  it('reports a system admin blocked by the conditional write', async () => {
+    mockSend.mockRejectedValueOnce(
+      new ConditionalCheckFailedException({
+        message: 'System admin is protected',
+        $metadata: {},
+        Item: { isAdmin: { BOOL: true }, isSystemAdmin: { BOOL: true } },
+      }),
+    );
+    await expect(setAdmin(TABLE, baseItem.id, false)).resolves.toEqual({ status: 'protected' });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([true, false])('does not create an account when the target is missing (isAdmin=%s)', async (isAdmin) => {
+    mockSend.mockRejectedValueOnce(
+      new ConditionalCheckFailedException({ message: 'User does not exist', $metadata: {} }),
+    );
+    await expect(setAdmin(TABLE, 'missing', isAdmin)).resolves.toEqual({ status: 'not-found' });
+  });
+});
+
+describe('setPlayerActive', () => {
+  beforeEach(() => {
+    mockSend.mockReset();
+  });
+
+  it('updates participation without changing admin permissions', async () => {
+    const systemAdmin = { ...baseItem, isAdmin: true, isSystemAdmin: true, isActive: false };
+    mockSend.mockResolvedValueOnce({ Attributes: systemAdmin });
+    await expect(setPlayerActive(TABLE, baseItem.id, false)).resolves.toEqual({ status: 'updated', user: systemAdmin });
+    expect((mockSend.mock.calls[0][0] as UpdateCommand).input).toMatchObject({
+      TableName: TABLE,
+      Key: { pk: `USER#${baseItem.id}`, sk: '#META' },
+      ConditionExpression: 'attribute_exists(pk) AND (attribute_not_exists(isPlayer) OR isPlayer = :player)',
+      UpdateExpression: 'SET isActive = :active, updatedAt = :now',
+      ExpressionAttributeValues: { ':player': true, ':active': false },
+    });
   });
 });
 

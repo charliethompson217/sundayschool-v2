@@ -2,15 +2,17 @@ import { Resource } from 'sst';
 
 import { getRankDeadline, getRegularSeasonGames } from '@/types/regular-season-schedule';
 import type { WeekMetaRecord } from '@/types/schedules';
+import type { User } from '@/types/users';
 import { getGamesByWeek } from '../../db/espn/reads';
 import { getAllUsersWeekPicks } from '../../db/picks/picks';
+import { filterPlayerPicks } from '../../db/picks/player-picks';
 import { getWeekGames } from '../../db/schedules/schedules';
 
 export function isResultsWeekAvailable(meta: WeekMetaRecord | null, now: number): meta is WeekMetaRecord {
   return meta !== null && meta.is_published && now >= Date.parse(meta.submission_closes_at);
 }
 
-export async function getWeeklyScoringInputs(meta: WeekMetaRecord, now: number) {
+export async function getWeeklyScoringInputs(meta: WeekMetaRecord, now: number, roster: ReadonlyMap<string, User>) {
   const { year, season_type: seasonType, week } = meta;
   const [scheduled, espn, records] = await Promise.all([
     getWeekGames(Resource.SchedulesTable.name, year, seasonType, week),
@@ -25,7 +27,7 @@ export async function getWeeklyScoringInputs(meta: WeekMetaRecord, now: number) 
   const visibleFileIds = new Set(
     games.filter((game) => game.gameType === 'file' && hasStarted(game)).map((game) => game.gameId),
   );
-  const visible = records.flatMap((record) => {
+  const visible = filterPlayerPicks(records, roster).flatMap((record) => {
     if (record.kind !== 'regular') return [];
     const rankedPicks = rankVisible ? record.picks.rankedPicks : [];
     const filedPicks = record.picks.filedPicks.filter((pick) => visibleFileIds.has(pick.gameId));

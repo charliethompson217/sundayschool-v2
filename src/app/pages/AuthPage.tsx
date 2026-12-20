@@ -17,6 +17,7 @@ export default function AuthPage() {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [username, setUsername] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showConfirmation, setShowConfirmation] = useState(false);
   const [confirmationCode, setConfirmationCode] = useState('');
 
@@ -39,12 +40,21 @@ export default function AuthPage() {
       setError('First name, last name, and username are required.');
       return;
     }
+    if (!password || !confirmPassword) {
+      setError('Enter and confirm your password.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('Passwords do not match.');
+      return;
+    }
     try {
       await signUp(email, password, {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         username: username.trim(),
       });
+      setConfirmPassword('');
       setShowConfirmation(true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Sign-up failed. Please try again.');
@@ -124,8 +134,17 @@ export default function AuthPage() {
               />
               <PasswordInput
                 label="Password"
+                autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.currentTarget.value)}
+                required
+                mt="md"
+              />
+              <PasswordInput
+                label="Confirm Password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.currentTarget.value)}
                 required
                 mt="md"
               />

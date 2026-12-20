@@ -63,7 +63,7 @@ export function withAuth(handler: AuthedHandler) {
     try {
       const payload = await getVerifier().verify(token);
       email = (payload.email as string | undefined) ?? '';
-      if (!email) throw new Error('No email claim in token');
+      if (!email || payload.email_verified !== true) throw new Error('No verified email claim in token');
       cognitoAttrs = payload as Record<string, unknown>;
     } catch {
       return json(401, { error: 'Invalid or expired token' });
@@ -94,7 +94,7 @@ export function withAuth(handler: AuthedHandler) {
       }
     }
 
-    if (!user.isActive) {
+    if (!user.isActive && !user.isPlayer) {
       return json(403, { error: 'Account is inactive' });
     }
 
