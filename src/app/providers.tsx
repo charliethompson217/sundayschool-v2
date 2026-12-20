@@ -6,6 +6,7 @@ import { DatesProvider } from '@mantine/dates';
 import { Amplify } from 'aws-amplify';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider } from './context/auth/AuthProvider.tsx';
+import { AppearanceContext, useAppearancePreferences } from './context/appearance.ts';
 
 Amplify.configure({
   Auth: {
@@ -20,11 +21,15 @@ Amplify.configure({
 const queryClient = new QueryClient();
 
 export const Providers: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const appearance = useAppearancePreferences();
+
   return (
     <QueryClientProvider client={queryClient}>
       <MantineProvider theme={theme} cssVariablesResolver={resolver} defaultColorScheme="auto">
         <DatesProvider settings={{ locale: 'en' }}>
-          <AuthProvider>{children}</AuthProvider>
+          <AppearanceContext.Provider value={appearance}>
+            <AuthProvider>{children}</AuthProvider>
+          </AppearanceContext.Provider>
         </DatesProvider>
       </MantineProvider>
     </QueryClientProvider>

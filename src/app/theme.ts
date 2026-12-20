@@ -11,10 +11,12 @@ import { createTheme, type CSSVariablesResolver } from '@mantine/core';
 
 export const resolver: CSSVariablesResolver = (theme) => ({
   variables: {
-    // color-scheme-independent tokens (static values)
+    '--mantine-color-dark-7': 'var(--app-dark-background)',
   },
 
   light: {
+    '--mantine-color-body': 'var(--app-light-background)',
+
     // --- Team pick states ---
     '--app-pick-win-bg': theme.colors.green[6],
     '--app-pick-win-border': theme.colors.green[8],
@@ -83,10 +85,10 @@ export const resolver: CSSVariablesResolver = (theme) => ({
     '--app-primary-button-text': '#ffffff',
 
     // --- Admin table ---
-    '--app-admin-table-surface': theme.colors.dark[7],
+    '--app-admin-table-surface': 'var(--mantine-color-dark-7)',
     '--app-admin-table-gradient-start': 'rgba(255, 255, 255, 0.03)',
     '--app-admin-table-toolbar-bg': 'rgba(255, 255, 255, 0.03)',
-    '--app-admin-table-header-bg': theme.colors.dark[7],
+    '--app-admin-table-header-bg': 'var(--mantine-color-dark-7)',
     '--app-admin-table-footer-bg': 'rgba(255, 255, 255, 0.02)',
     '--app-admin-table-hover-bg': 'rgba(255, 255, 255, 0.04)',
     '--app-admin-table-shadow': 'rgba(0, 0, 0, 0.35)',

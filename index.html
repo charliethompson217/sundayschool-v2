@@ -7,17 +7,50 @@
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
     <title>Sunday School</title>
+    <style>
+      :root {
+        --app-light-background: #ffffff;
+        --app-dark-background: #000000;
+      }
+
+      :root[data-light-background='soft-white'] {
+        --app-light-background: #ececec;
+      }
+
+      :root[data-dark-background='matte-black'] {
+        --app-dark-background: #171719;
+      }
+
+      html[data-mantine-color-scheme='light'] {
+        background-color: var(--app-light-background);
+      }
+
+      html[data-mantine-color-scheme='dark'] {
+        background-color: var(--app-dark-background);
+      }
+    </style>
     <script>
       (function () {
-        var stored = localStorage.getItem('mantine-color-scheme-value');
+        var root = document.documentElement;
+        var stored;
+        try {
+          stored = localStorage.getItem('mantine-color-scheme-value');
+          if (localStorage.getItem('app-light-background') === 'soft-white') {
+            root.dataset.lightBackground = 'soft-white';
+          }
+          if (localStorage.getItem('app-dark-background') === 'matte-black') {
+            root.dataset.darkBackground = 'matte-black';
+          }
+        } catch {
+          // Use the default appearance if local storage is unavailable.
+        }
         var scheme =
-          stored && stored !== 'auto'
+          stored === 'light' || stored === 'dark'
             ? stored
             : window.matchMedia('(prefers-color-scheme: dark)').matches
-            ? 'dark'
-            : 'light';
-        document.documentElement.setAttribute('data-mantine-color-scheme', scheme);
-        document.documentElement.style.backgroundColor = scheme === 'dark' ? '#000000' : '#ffffff';
+              ? 'dark'
+              : 'light';
+        root.setAttribute('data-mantine-color-scheme', scheme);
       })();
     </script>
   </head>
