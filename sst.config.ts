@@ -55,7 +55,11 @@ export default $config({
       },
     });
 
-    const client = userPool.addClient('WebClient');
+    const client = userPool.addClient('WebClient', {
+      transform: {
+        client: { preventUserExistenceErrors: 'ENABLED' },
+      },
+    });
 
     const identityPool = new sst.aws.CognitoIdentityPool('IdentityPool', {
       userPools: [{ userPool: userPool.id, client: client.id }],

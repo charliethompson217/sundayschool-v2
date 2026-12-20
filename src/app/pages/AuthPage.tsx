@@ -8,8 +8,18 @@ import { InviteCodeSchema } from '@/types/signup';
 import { signupStatusQuery } from '../API/signupFunctions';
 import { useAuth } from '../context/auth/useAuth';
 
+type PasswordReset = { step: 'request' } | { step: 'confirm'; email: string };
+
 export default function AuthPage() {
-  const { isAuthenticated, signIn, signUp, confirmSignUp, resendSignUpCode } = useAuth();
+  const {
+    isAuthenticated,
+    signIn,
+    signUp,
+    confirmSignUp,
+    resendSignUpCode,
+    requestPasswordReset,
+    confirmPasswordReset,
+  } = useAuth();
   const [params, setParams] = useSearchParams();
   const signupStatus = useQuery({ ...signupStatusQuery, enabled: !isAuthenticated });
   const mode = signupStatus.data?.mode;
@@ -38,6 +48,10 @@ export default function AuthPage() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [signupCode, setSignupCode] = useState('');
   const [confirmationCode, setConfirmationCode] = useState('');
+  const [passwordReset, setPasswordReset] = useState<PasswordReset | null>(null);
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   if (isAuthenticated) return <Navigate to="/" replace />;
 
@@ -47,8 +61,7 @@ export default function AuthPage() {
     next.set('auth', value);
     if (removeInvite) next.delete('invite');
     setParams(next, { replace: true });
-    setError(null);
-    setNotice(null);
+    closePasswordReset();
   }
 
   function beginConfirmation(address: string, removeInvite = false) {
@@ -77,7 +90,73 @@ export default function AuthPage() {
       const address = email.trim();
       const result = await signIn(address, password);
       if (result.nextStep.signInStep === 'CONFIRM_SIGN_UP') beginConfirmation(address);
+      if (result.nextStep.signInStep === 'RESET_PASSWORD') {
+        openPasswordReset();
+        setNotice('Reset your password to continue.');
+      }
     }, 'Sign-in failed. Try again.');
+  }
+
+  function openPasswordReset() {
+    setPassword('');
+    setError(null);
+    setNotice(null);
+    setPasswordReset({ step: 'request' });
+  }
+
+  function closePasswordReset() {
+    setPasswordReset(null);
+    setResetCode('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setError(null);
+    setNotice(null);
+  }
+
+  function sendResetCode(address: string, resend = false) {
+    void submit(async () => {
+      try {
+        await requestPasswordReset(address);
+      } catch (err) {
+        // Cognito can return either a simulated delivery or an error for an unrecoverable account.
+        if (!(err instanceof Error) || !['UserNotFoundException', 'InvalidParameterException'].includes(err.name)) {
+          throw err;
+        }
+      }
+      setPasswordReset({ step: 'confirm', email: address });
+      setResetCode('');
+      if (resend) setNotice('If a new code was sent, use it to reset your password.');
+    }, 'Could not request a reset code. Try again.');
+  }
+
+  function handlePasswordReset(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!passwordReset) return;
+    if (passwordReset.step === 'request') {
+      sendResetCode(email.trim());
+      return;
+    }
+
+    const address = passwordReset.email;
+    void submit(async () => {
+      if (newPassword !== confirmNewPassword) throw new Error('Passwords do not match.');
+      try {
+        await confirmPasswordReset(address, resetCode.trim(), newPassword);
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          ['CodeMismatchException', 'ExpiredCodeException', 'UserNotFoundException', 'NotAuthorizedException'].includes(
+            err.name,
+          )
+        ) {
+          throw new Error('The reset code is invalid or expired. Check the code or request a new one.');
+        }
+        throw err;
+      }
+      setEmail(address);
+      closePasswordReset();
+      setNotice('Password reset. Sign in with your new password.');
+    }, 'Could not reset your password. Try again.');
   }
 
   function handleSignUp(event: FormEvent<HTMLFormElement>) {
@@ -145,35 +224,115 @@ export default function AuthPage() {
         </Tabs.List>
 
         <Tabs.Panel value="signin" pt="md">
-          <form onSubmit={handleSignIn}>
-            <Stack>
-              <TextInput
-                label="Email"
-                type="email"
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.currentTarget.value)}
-                required
-              />
-              <PasswordInput
-                label="Password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.currentTarget.value)}
-                required
-              />
-              {notice && <Alert color="green">{notice}</Alert>}
-              {error && activeTab === 'signin' && <Alert color="red">{error}</Alert>}
-              <Button type="submit" loading={submitting}>
-                Sign In
-              </Button>
-              {mode && mode !== 'closed' && (
-                <Anchor component="button" type="button" onClick={() => changeTab('signup')} disabled={submitting}>
-                  {mode === 'setup' ? 'Set up Sunday School' : 'Create an account'}
+          {passwordReset ? (
+            <form key={passwordReset.step} onSubmit={handlePasswordReset}>
+              <Stack>
+                <Title order={2}>Reset your password</Title>
+                {passwordReset.step === 'request' ? (
+                  <TextInput
+                    label="Email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.currentTarget.value)}
+                    autoFocus
+                    required
+                    readOnly={submitting}
+                  />
+                ) : (
+                  <>
+                    <Text>
+                      If an account can be recovered with {passwordReset.email}, a reset code will arrive by email.
+                    </Text>
+                    <TextInput
+                      label="Reset code"
+                      autoComplete="one-time-code"
+                      inputMode="numeric"
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.currentTarget.value)}
+                      autoFocus
+                      required
+                      readOnly={submitting}
+                    />
+                    <PasswordInput
+                      label="New password"
+                      autoComplete="new-password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.currentTarget.value)}
+                      required
+                      readOnly={submitting}
+                    />
+                    <PasswordInput
+                      label="Confirm new password"
+                      autoComplete="new-password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.currentTarget.value)}
+                      required
+                      readOnly={submitting}
+                    />
+                  </>
+                )}
+                {notice && <Alert>{notice}</Alert>}
+                {error && <Alert color="red">{error}</Alert>}
+                <Button type="submit" loading={submitting}>
+                  {passwordReset.step === 'request' ? 'Send reset code' : 'Reset password'}
+                </Button>
+                {passwordReset.step === 'confirm' && (
+                  <Anchor
+                    component="button"
+                    type="button"
+                    onClick={() => sendResetCode(passwordReset.email, true)}
+                    disabled={submitting}
+                  >
+                    Resend code
+                  </Anchor>
+                )}
+                <Anchor component="button" type="button" onClick={closePasswordReset} disabled={submitting}>
+                  Back to sign in
                 </Anchor>
-              )}
-            </Stack>
-          </form>
+              </Stack>
+            </form>
+          ) : (
+            <form onSubmit={handleSignIn}>
+              <Stack>
+                <TextInput
+                  label="Email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.currentTarget.value)}
+                  required
+                />
+                <PasswordInput
+                  label="Password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.currentTarget.value)}
+                  required
+                />
+                <Anchor
+                  component="button"
+                  type="button"
+                  size="sm"
+                  style={{ alignSelf: 'flex-end' }}
+                  onClick={openPasswordReset}
+                  disabled={submitting}
+                >
+                  Forgot password?
+                </Anchor>
+                {notice && <Alert color="green">{notice}</Alert>}
+                {error && activeTab === 'signin' && <Alert color="red">{error}</Alert>}
+                <Button type="submit" loading={submitting}>
+                  Sign In
+                </Button>
+                {mode && mode !== 'closed' && (
+                  <Anchor component="button" type="button" onClick={() => changeTab('signup')} disabled={submitting}>
+                    {mode === 'setup' ? 'Set up Sunday School' : 'Create an account'}
+                  </Anchor>
+                )}
+              </Stack>
+            </form>
+          )}
         </Tabs.Panel>
 
         <Tabs.Panel value="signup" pt="md">

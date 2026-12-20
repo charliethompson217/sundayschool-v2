@@ -1,5 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { signIn, signUp, signOut, confirmSignUp, resendSignUpCode, getCurrentUser } from 'aws-amplify/auth';
+import {
+  signIn,
+  signUp,
+  signOut,
+  confirmSignUp,
+  resendSignUpCode,
+  getCurrentUser,
+  resetPassword,
+  confirmResetPassword,
+  updatePassword,
+} from 'aws-amplify/auth';
 
 import { AuthContext, type SignUpAttributes } from './AuthContext';
 import { keys } from '@/app/API/queryKeys';
@@ -110,6 +120,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         },
         resendSignUpCode: resend.mutateAsync,
+        requestPasswordReset: async (email) => {
+          await resetPassword({ username: email });
+        },
+        confirmPasswordReset: (email, code, newPassword) =>
+          confirmResetPassword({ username: email, confirmationCode: code, newPassword }),
+        changePassword: (currentPassword, newPassword) => updatePassword({ oldPassword: currentPassword, newPassword }),
       }}
     >
       {children}
