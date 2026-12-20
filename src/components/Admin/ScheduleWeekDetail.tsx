@@ -286,6 +286,26 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   const locked = isPlayoff && detail.meta.is_published;
   const weekLabel = getWeekLabel(detail.meta);
   const seasonLabel = SEASON_TYPE_LABELS[seasonType] ?? `Season ${seasonType}`;
+  const saveButton = !locked && (
+    <Button
+      size="md"
+      loading={saveMutation.isPending}
+      onClick={() => {
+        if (!metaForm.submission_closes_at) {
+          setClosesAtError('Submission close time is required');
+          return;
+        }
+        setClosesAtError(null);
+        saveMutation.mutate();
+      }}
+      style={{
+        backgroundColor: 'var(--app-primary-button-bg)',
+        color: 'var(--app-primary-button-text)',
+      }}
+    >
+      Save Changes
+    </Button>
+  );
 
   const sortedGames = [...detail.games].sort((a, b) => {
     const ta = a.espn?.start_time ?? '';
@@ -296,9 +316,12 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   return (
     <Stack gap="lg">
       <Stack gap={6}>
-        <Button variant="subtle" w="fit-content" px={0} onClick={handleBack}>
-          ← Back to Schedule
-        </Button>
+        <Group justify="space-between" gap="sm">
+          <Button variant="subtle" w="fit-content" px={0} onClick={handleBack}>
+            ← Back to Schedule
+          </Button>
+          {saveButton}
+        </Group>
         <Group gap="sm" align="center" wrap="wrap">
           <Title order={2} lh={1}>
             {weekLabel}
@@ -553,26 +576,9 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
         </Grid>
       </fieldset>
 
-      {!locked && (
+      {saveButton && (
         <Group justify="flex-end" pt="xs">
-          <Button
-            size="md"
-            loading={saveMutation.isPending}
-            onClick={() => {
-              if (!metaForm.submission_closes_at) {
-                setClosesAtError('Submission close time is required');
-                return;
-              }
-              setClosesAtError(null);
-              saveMutation.mutate();
-            }}
-            style={{
-              backgroundColor: 'var(--app-primary-button-bg)',
-              color: 'var(--app-primary-button-text)',
-            }}
-          >
-            Save Changes
-          </Button>
+          {saveButton}
         </Group>
       )}
     </Stack>
