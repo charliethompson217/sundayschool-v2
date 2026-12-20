@@ -83,14 +83,16 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
   if (!parsed.success) {
     return json(422, { error: 'Invalid regular season picks', details: parsed.error.flatten() });
   }
-  const [schedule, espn] = await Promise.all([
+  const [schedule, espn, initialPicks] = await Promise.all([
     getWeekGames(schedulesTable, year, seasonType, week),
     getGamesByWeek(Resource.EspnGames.name, year, seasonType, week),
+    getUserWeekPicks(tableName, user.id, year, seasonType, week, true),
   ]);
   const games = getRegularSeasonGames(schedule, espn);
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const existing = await getUserWeekPicks(tableName, user.id, year, seasonType, week, true);
+    const existing =
+      attempt === 0 ? initialPicks : await getUserWeekPicks(tableName, user.id, year, seasonType, week, true);
     const now = Date.now();
     const update = updateRegularSeasonPicks(
       games,

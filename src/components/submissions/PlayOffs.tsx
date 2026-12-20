@@ -1,11 +1,13 @@
-import PlayOffsPicksForm from '@/components/submissions/PlayOffsPicksForm';
-import { getPlayOffsWeekMetas } from '@/app/API/scheduleFunctions';
+import { lazy } from 'react';
+
 import { usePlayOffsPicksSubmissions } from '@/app/hooks/usePlayOffsPicksSubmissions';
 import type { PlayOffsPicksSubmission } from '@/types/submissions';
 
 import WeekListPage, { type PicksNavigation } from './WeekListPage';
 
-export default function PlayOffs({ year, week, listLink, weekLink }: PicksNavigation) {
+const PlayOffsPicksForm = lazy(() => import('@/components/submissions/PlayOffsPicksForm'));
+
+export default function PlayOffs({ year, week, weeks, listLink, weekLink }: PicksNavigation) {
   const { submissions, submitPicks, isLoadingSubmissions, isErrorSubmissions } = usePlayOffsPicksSubmissions(year);
 
   return (
@@ -13,9 +15,9 @@ export default function PlayOffs({ year, week, listLink, weekLink }: PicksNaviga
       kind="playoff"
       year={year}
       week={week}
+      weeks={weeks}
       listLink={listLink}
       weekLink={weekLink}
-      queryFn={() => getPlayOffsWeekMetas(year)}
       submissions={submissions}
       submitPicks={submitPicks}
       isLoadingSubmissions={isLoadingSubmissions}

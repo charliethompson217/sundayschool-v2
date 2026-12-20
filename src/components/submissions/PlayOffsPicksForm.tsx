@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSessionStorage } from '@mantine/hooks';
 
 import {
   Alert,
@@ -19,9 +20,9 @@ import {
 import { IconCircleCheck, IconCoin, IconLock } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
-import { getPlayOffsWeekGames, type PlayoffWageableGame } from '@/app/API/scheduleFunctions';
+import { weekDetailQuery, weekDetailToPlayoffGames, type PlayoffWageableGame } from '@/app/API/scheduleFunctions';
 import { getWeekLabel } from '@/components/shared/scheduleDisplay';
-import { getPlayoffBudget } from '@/app/API/scoreFunctions';
+import { playoffBudgetQuery } from '@/app/API/scoreFunctions';
 import { useAuth } from '@/app/context/auth/useAuth';
 import { getPlayoffRules } from '@/types/playoff-schedule';
 import { playoffBudgetMessages } from '@/types/results';
@@ -30,6 +31,7 @@ import type { PlayOffsPicksSubmission, PlayoffParlayLeg, PlayoffStraightBet } fr
 import { getTeamName, type TeamID } from '@/types/teams';
 
 import ChooseTeam from './ChooseTeam';
+import { useDeadlineClock } from './useDeadlineClock';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -189,27 +191,29 @@ export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, read
   const { user } = useAuth();
   const inactive = user?.isActive === false;
   const schedule = useQuery({
-    queryKey: ['playoffsWeekGames', weekMeta.year, weekMeta.season_type, weekMeta.week],
-    queryFn: () => getPlayOffsWeekGames(weekMeta),
-    refetchInterval: 30_000,
+    ...weekDetailQuery(weekMeta.year, weekMeta.season_type, weekMeta.week),
+    select: weekDetailToPlayoffGames,
+    refetchInterval: readOnly || inactive ? false : 60_000,
   });
+  const deadline = schedule.data?.deadline ?? Date.parse(weekMeta.submission_closes_at);
+  const open = Date.now() < deadline;
+  useDeadlineClock(open ? deadline : Infinity);
+  const locked = inactive || readOnly || !open || schedule.data?.hasScores === true;
   const budget = useQuery({
-    queryKey: ['playoffBudget', user?.id, weekMeta.year, weekMeta.week],
-    queryFn: () => getPlayoffBudget(weekMeta.year, weekMeta.week),
-    enabled: user?.isActive === true,
-    refetchInterval: 30_000,
+    ...playoffBudgetQuery(weekMeta.year, user?.id, weekMeta.week),
+    enabled: user?.isActive === true && !locked && schedule.data?.hasConfirmedMatchups !== false,
+    refetchInterval: ({ state }) => (state.data?.status === 'ready' ? false : 60_000),
   });
 
   if (schedule.isPending) return <Loader aria-label="Loading playoff bets" />;
-  if (schedule.isError) return <Alert color="red">Failed to load the round. Please try again.</Alert>;
-  const { closed, games, hasConfirmedMatchups } = schedule.data;
+  if (!schedule.data) return <Alert color="red">Failed to load the round. Please try again.</Alert>;
+  const { games, hasConfirmedMatchups } = schedule.data;
   if (!games.length) return <Alert>The commissioner has yet to publish spreads for these games.</Alert>;
-  const locked = inactive || readOnly || closed;
   const balance = !inactive && budget.data?.status === 'ready' ? budget.data.balance : null;
   if (!locked) {
-    if (budget.isPending) return <Loader aria-label="Loading playoff bets" />;
     if (!hasConfirmedMatchups) return <Alert>The commissioner needs to confirm the matchups for this round.</Alert>;
-    if (budget.isError) return <Alert color="red">Failed to load your Playoff Bucks. Please try again.</Alert>;
+    if (budget.isPending) return <Loader aria-label="Loading playoff bets" />;
+    if (!budget.data) return <Alert color="red">Failed to load your Playoff Bucks. Please try again.</Alert>;
     if (budget.data.status !== 'ready') return <Alert>{playoffBudgetMessages[budget.data.status]}</Alert>;
   }
 
@@ -217,6 +221,7 @@ export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, read
     <PlayOffsPicksFormInner
       key={`${weekMeta.year}/${weekMeta.week}/${locked}`}
       weekMeta={weekMeta}
+      draftKey={`playoff-picks:${user?.id}:${weekMeta.year}:${weekMeta.week}`}
       games={games}
       onSubmit={onSubmit}
       existingSubmission={existingSubmission}
@@ -230,6 +235,7 @@ export function PlayOffsPicksForm({ weekMeta, onSubmit, existingSubmission, read
 // ── Inner (has games) ─────────────────────────────────────────────────────────
 
 type InnerProps = {
+  draftKey: string;
   weekMeta: WeekMeta;
   games: PlayoffWageableGame[];
   onSubmit: (submission: PlayOffsPicksSubmission) => Promise<void>;
@@ -274,6 +280,7 @@ function betWinnerLabel(game: PlayoffWageableGame, winner: TeamID): string {
 }
 
 function PlayOffsPicksFormInner({
+  draftKey,
   weekMeta,
   games,
   onSubmit,
@@ -286,17 +293,37 @@ function PlayOffsPicksFormInner({
   const allowParlay = parlayLegCount !== null;
   const budget = playoffsBucks ?? 0;
 
-  const [step, setStep] = useState<'edit' | 'review'>(readOnly ? 'review' : 'edit');
-  const [straightDrafts, setStraightDrafts] = useState<Record<string, StraightBetDraft>>(() =>
-    initStraightBetDrafts(games, existingSubmission),
-  );
-  const [parlayDrafts, setParlayDrafts] = useState<Record<string, ParlayLegDraft>>(() =>
-    initParlayLegDrafts(games, existingSubmission),
-  );
-  const [parlayAmount, setParlayAmount] = useState<number | ''>(existingSubmission?.parlayBet?.amount ?? '');
-  const [pendingSubmission, setPendingSubmission] = useState<PlayOffsPicksSubmission | null>(null);
+  const [reviewDraft, setReviewDraft, clearReviewDraft] = useSessionStorage<PlayOffsPicksSubmission | null>({
+    key: `${draftKey}:review`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
+  });
+  const [straightEdits, setStraightEdits, clearStraightEdits] = useSessionStorage<Record<string, StraightBetDraft>>({
+    key: `${draftKey}:straight`,
+    defaultValue: {},
+    getInitialValueInEffect: false,
+  });
+  const [parlayEdits, setParlayEdits, clearParlayEdits] = useSessionStorage<Record<string, ParlayLegDraft>>({
+    key: `${draftKey}:parlay`,
+    defaultValue: {},
+    getInitialValueInEffect: false,
+  });
+  const [amountEdit, setParlayAmount, clearAmountEdit] = useSessionStorage<number | '' | null>({
+    key: `${draftKey}:amount`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
+  });
+  const straightDrafts = initStraightBetDrafts(games, existingSubmission);
+  const parlayDrafts = initParlayLegDrafts(games, existingSubmission);
+  for (const game of games) {
+    if (straightEdits[game.gameId]) straightDrafts[game.gameId] = straightEdits[game.gameId];
+    if (parlayEdits[game.gameId]) parlayDrafts[game.gameId] = parlayEdits[game.gameId];
+  }
+  const parlayAmount = amountEdit ?? existingSubmission?.parlayBet?.amount ?? '';
+  const pendingSubmission = readOnly ? null : reviewDraft;
+  const step = readOnly || pendingSubmission ? 'review' : 'edit';
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState(false);
+  const [submitted, setSubmitted] = useState<PlayOffsPicksSubmission | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const isResubmission = existingSubmission !== undefined;
@@ -359,8 +386,7 @@ function PlayOffsPicksFormInner({
     }
     const submission = buildSubmission();
     if (!submission) return;
-    setPendingSubmission(submission);
-    setStep('review');
+    setReviewDraft(submission);
   }
 
   async function handleConfirm() {
@@ -369,7 +395,11 @@ function PlayOffsPicksFormInner({
     setError(null);
     try {
       await onSubmit(pendingSubmission);
-      setSubmitted(true);
+      clearStraightEdits();
+      clearParlayEdits();
+      clearAmountEdit();
+      clearReviewDraft();
+      setSubmitted(pendingSubmission);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save your bets.');
     } finally {
@@ -393,7 +423,9 @@ function PlayOffsPicksFormInner({
         <ThemeIcon size={64} radius="xl" color="green" variant="light">
           <IconCircleCheck size={40} />
         </ThemeIcon>
-        <Title order={2}>{reviewTotal === 0 ? 'No bets for this round' : 'Bets saved'}</Title>
+        <Title order={2}>
+          {!submitted.straightBets.length && !submitted.parlayBet ? 'No bets for this round' : 'Bets saved'}
+        </Title>
         <Text c="dimmed" ta="center" maw={320}>
           You can make changes until the round closes.
         </Text>
@@ -531,7 +563,7 @@ function PlayOffsPicksFormInner({
         )}
         {!readOnly && (
           <Group justify="space-between" mt="xs">
-            <Button variant="default" onClick={() => setStep('edit')}>
+            <Button variant="default" onClick={clearReviewDraft}>
               Back
             </Button>
             <Button onClick={handleConfirm} loading={isSubmitting} disabled={isSubmitting}>
@@ -581,7 +613,7 @@ function PlayOffsPicksFormInner({
               game={game}
               draft={straightDrafts[game.gameId]}
               readOnly={false}
-              onChange={(next) => setStraightDrafts((prev) => ({ ...prev, [game.gameId]: next }))}
+              onChange={(next) => setStraightEdits((prev) => ({ ...prev, [game.gameId]: next }))}
             />
           ))}
         </Stack>
@@ -613,7 +645,7 @@ function PlayOffsPicksFormInner({
                 game={game}
                 draft={parlayDrafts[game.gameId]}
                 readOnly={false}
-                onChange={(next) => setParlayDrafts((prev) => ({ ...prev, [game.gameId]: next }))}
+                onChange={(next) => setParlayEdits((prev) => ({ ...prev, [game.gameId]: next }))}
               />
             ))}
 

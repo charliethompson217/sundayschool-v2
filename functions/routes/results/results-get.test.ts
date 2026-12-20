@@ -12,6 +12,9 @@ import { handler as playoffHandler } from './playoff-results-get';
 import { handler as budgetHandler } from '../submissions/playoff-budget-get';
 
 const mocks = vi.hoisted(() => ({
+  getSeasonScheduleGames: vi.fn(),
+  getGamesBySeason: vi.fn(),
+  getAllUsersSeasonPicks: vi.fn(),
   getWeekMeta: vi.fn(),
   getWeekGames: vi.fn(),
   listSeasonWeekMetas: vi.fn(),
@@ -32,10 +35,17 @@ vi.mock('sst', () => ({
 vi.mock('../../db/schedules/schedules', () => ({
   getWeekMeta: mocks.getWeekMeta,
   getWeekGames: mocks.getWeekGames,
+  getSeasonScheduleGames: mocks.getSeasonScheduleGames,
   listSeasonWeekMetas: mocks.listSeasonWeekMetas,
 }));
-vi.mock('../../db/espn/reads', () => ({ getGamesByWeek: mocks.getGamesByWeek }));
-vi.mock('../../db/picks/picks', () => ({ getAllUsersWeekPicks: mocks.getAllUsersWeekPicks }));
+vi.mock('../../db/espn/reads', () => ({
+  getGamesByWeek: mocks.getGamesByWeek,
+  getGamesBySeason: mocks.getGamesBySeason,
+}));
+vi.mock('../../db/picks/picks', () => ({
+  getAllUsersWeekPicks: mocks.getAllUsersWeekPicks,
+  getAllUsersSeasonPicks: mocks.getAllUsersSeasonPicks,
+}));
 vi.mock('../../db/users/users', () => ({ getAllUsers: mocks.getAllUsers }));
 vi.mock('../../utils/auth/cognito-auth', () => ({
   withAuth:
@@ -77,9 +87,30 @@ async function getResults(season = false) {
   return (await (season ? seasonHandler : handler)(event)) as APIGatewayProxyStructuredResultV2;
 }
 
+function mockSeasonReads(weeks: string[]) {
+  for (const [seasonRead, weekRead] of [
+    [mocks.getSeasonScheduleGames, mocks.getWeekGames],
+    [mocks.getGamesBySeason, mocks.getGamesByWeek],
+    [mocks.getAllUsersSeasonPicks, mocks.getAllUsersWeekPicks],
+  ]) {
+    seasonRead.mockImplementation(async (table, year, seasonType) => {
+      const readWeek = weekRead.getMockImplementation()!;
+      return (
+        await Promise.all(
+          weeks.map(async (week) => {
+            const rows = await readWeek(table, year, seasonType, week);
+            return rows.map((row: object) => ({ ...row, week }));
+          }),
+        )
+      ).flat();
+    });
+  }
+}
+
 describe('weekly results', () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    mockSeasonReads(['12', '13', '14']);
     const holidayWeek = {
       year: '2025',
       season_type: '2',
@@ -206,7 +237,8 @@ describe('weekly results', () => {
     ]);
     const response = await getResults(true);
     expect(response.statusCode).toBe(200);
-    expect(mocks.getAllUsersWeekPicks).toHaveBeenCalledExactlyOnceWith('picks', '2025', '2', '13');
+    expect(mocks.getAllUsersSeasonPicks).toHaveBeenCalledExactlyOnceWith('picks', '2025', '2');
+    expect(mocks.getAllUsersWeekPicks).not.toHaveBeenCalled();
     expect(SeasonLeaderboardResponseSchema.parse(JSON.parse(response.body ?? ''))).toMatchObject({
       players: [
         { name: 'Player', place: 1, rankPoints: 41, fileWins: 0, openingPlayoffBucks: 300 },
@@ -258,6 +290,7 @@ describe('playoff results and budgets', () => {
 
   beforeEach(() => {
     mocks.getWeekMeta.mockResolvedValue(wildcard);
+    mockSeasonReads(Array.from({ length: 18 }, (_, index) => String(index + 1)));
   });
 
   afterEach(() => {

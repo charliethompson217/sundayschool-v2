@@ -1,7 +1,7 @@
 import { DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 
-import { buildWeekPk, getDocClient } from '../client';
+import { buildWeekPk, getDocClient, queryAll, queryByYear } from '../client';
 import {
   WeekMetaRecordSchema,
   ScheduleGameRecordSchema,
@@ -114,6 +114,22 @@ export async function getWeekMeta(
   return result.Item ? WeekMetaRecordSchema.parse(result.Item) : null;
 }
 
+export async function getWeekSchedule(tableName: string, year: string, seasonType: string, week: string) {
+  const items = await queryAll({
+    TableName: tableName,
+    ConsistentRead: true,
+    KeyConditionExpression: '#pk = :pk',
+    ExpressionAttributeNames: { '#pk': 'pk' },
+    ExpressionAttributeValues: { ':pk': buildWeekPk(year, seasonType, week) },
+  });
+  const meta = items.find((item) => item.sk === 'META');
+  if (!meta) return null;
+  return {
+    meta: WeekMetaRecordSchema.parse(meta),
+    games: items.filter((item) => item.sk !== 'META').map((item) => ScheduleGameRecordSchema.parse(item)),
+  };
+}
+
 export async function getWeekGames(
   tableName: string,
   year: string,
@@ -141,18 +157,21 @@ export async function listSeasonWeekMetas(
   seasonType: string,
 ): Promise<WeekMetaRecord[]> {
   const gsi1pk = buildScheduleGsi1pk(year, seasonType);
-  const result = await getDocClient().send(
-    new QueryCommand({
-      TableName: tableName,
-      IndexName: 'gsi1',
-      KeyConditionExpression: 'gsi1pk = :pk',
-      ExpressionAttributeValues: { ':pk': gsi1pk },
-    }),
-  );
-  return (result.Items ?? []).map((item) => WeekMetaRecordSchema.parse(item));
+  const items = await queryAll({
+    TableName: tableName,
+    IndexName: 'gsi1',
+    KeyConditionExpression: 'gsi1pk = :pk',
+    ExpressionAttributeValues: { ':pk': gsi1pk },
+  });
+  return items.map((item) => WeekMetaRecordSchema.parse(item));
 }
 
-// Scan all META items (admin use; small total dataset for an NFL season pool).
+export async function getSeasonScheduleGames(tableName: string, year: string, seasonType: string) {
+  const items = await queryByYear(tableName, year, 'pk', seasonType);
+  return items.filter((item) => item.sk !== 'META').map((item) => ScheduleGameRecordSchema.parse(item));
+}
+
+// The sparse season index contains week metadata only.
 export async function listAllWeekMetas(tableName: string): Promise<WeekMetaRecord[]> {
   const items: WeekMetaRecord[] = [];
   let lastKey: Record<string, unknown> | undefined;
@@ -161,8 +180,7 @@ export async function listAllWeekMetas(tableName: string): Promise<WeekMetaRecor
     const result = await getDocClient().send(
       new ScanCommand({
         TableName: tableName,
-        FilterExpression: 'sk = :meta',
-        ExpressionAttributeValues: { ':meta': 'META' },
+        IndexName: 'gsi1',
         ExclusiveStartKey: lastKey,
       }),
     );

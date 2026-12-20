@@ -5,7 +5,8 @@ import type { GridColDef, GridRowSelectionModel } from '@mui/x-data-grid';
 import { Alert, Badge, Button, Group, Modal, Text } from '@mantine/core';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { getUsers, setPlayerActive, setUserAdmin } from '@/app/API/adminFunctions';
+import { setPlayerActive, setUserAdmin, usersQuery } from '@/app/API/adminFunctions';
+import { keys } from '@/app/API/queryKeys';
 import { useAuth } from '@/app/context/auth/useAuth';
 import type { User } from '@/types/users';
 import GenericTable from '@/components/shared/GenericTable';
@@ -31,33 +32,31 @@ type UserChange = { kind: 'role' | 'status'; user: User };
 
 export default function UserTable() {
   const queryClient = useQueryClient();
-  const { user: currentUser, refreshUser } = useAuth();
+  const { user: currentUser } = useAuth();
   const [target, setTarget] = useState<UserChange | null>(null);
   const [rowSelectionModel, setRowSelectionModel] = useState<GridRowSelectionModel>(() => ({
     type: 'include',
     ids: new Set(),
   }));
 
-  const {
-    data: users = [],
-    isLoading,
-    isError,
-  } = useQuery({
-    queryKey: ['adminUsers'],
-    queryFn: getUsers,
-  });
+  const { data: users = [], isLoading, isError } = useQuery(usersQuery);
   const changeUser = useMutation({
     mutationFn: ({ kind, user }: UserChange) =>
       kind === 'role' ? setUserAdmin(user.id, !user.isAdmin) : setPlayerActive(user.id, !user.isActive),
-    onSuccess: (updated, change) => {
-      queryClient.setQueryData<User[]>(['adminUsers'], (current) =>
+    onSuccess: async (updated, change) => {
+      await queryClient.cancelQueries({ queryKey: keys.users });
+      queryClient.setQueryData<User[]>(keys.users, (current) =>
         current?.map((user) => (user.id === updated.id ? updated : user)),
       );
       setTarget(null);
-      const isCurrentUser = updated.id === currentUser?.id;
-      if (isCurrentUser) void refreshUser();
-      if (!(isCurrentUser && change.kind === 'role')) {
-        void queryClient.invalidateQueries({ queryKey: ['adminUsers'] });
+      if (updated.id === currentUser?.id) {
+        await queryClient.cancelQueries({ queryKey: keys.profile });
+        if (change.kind === 'role') {
+          await queryClient.cancelQueries({ queryKey: keys.schedules });
+          queryClient.removeQueries({ queryKey: keys.schedules });
+          queryClient.removeQueries({ queryKey: ['admin'] });
+        }
+        queryClient.setQueryData(keys.profile, updated);
       }
     },
   });
@@ -239,7 +238,7 @@ export default function UserTable() {
     [],
   );
 
-  if (isError) {
+  if (isError && !users.length) {
     return (
       <Alert color="red" title="Error">
         Failed to load users. Please try again.

@@ -1,13 +1,18 @@
+import { lazy } from 'react';
 import { IconHome, IconSettings, IconClipboardList, IconChartDots, IconUserShield } from '@tabler/icons-react';
 import HomeRoute from './Home.tsx';
-import SettingsRoute from './Settings.tsx';
 import NotFoundRoute from './NotFound.tsx';
 import type { ComponentType } from 'react';
 import type { Icon } from '@tabler/icons-react';
-import ResultsRoute from './Results.tsx';
-import AdminRoute from './Admin.tsx';
-import SubmitPicksRoute from './SubmitPicks.tsx';
-import AuthPage from './AuthPage.tsx'; // Adjust path if needed
+import AuthPage from './AuthPage.tsx';
+
+const SettingsRoute = lazy(() => import('./Settings.tsx'));
+
+const ResultsRoute = lazy(() => import('./Results.tsx'));
+
+const AdminRoute = lazy(() => import('./Admin.tsx'));
+
+const SubmitPicksRoute = lazy(() => import('./SubmitPicks.tsx'));
 
 export type RouteConfig = {
   path: string;

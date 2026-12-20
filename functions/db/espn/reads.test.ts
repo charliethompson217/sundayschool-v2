@@ -21,7 +21,6 @@ vi.mock('@aws-sdk/lib-dynamodb', () => {
   return {
     DynamoDBDocumentClient: { from: vi.fn().mockReturnValue({ send: mockSend }) },
     QueryCommand: makeCmd(),
-    ScanCommand: makeCmd(),
   };
 });
 
@@ -135,7 +134,7 @@ describe('getGamesBySeason', () => {
     expect(result).toEqual([mockGame]);
   });
 
-  it('paginates through multiple scan pages', async () => {
+  it('paginates through multiple query pages', async () => {
     mockSend
       .mockResolvedValueOnce({ Items: [mockGame], LastEvaluatedKey: { pk: 'x' } })
       .mockResolvedValueOnce({ Items: [{ ...mockGame, game_id: '401547418' }], LastEvaluatedKey: undefined });
@@ -144,13 +143,14 @@ describe('getGamesBySeason', () => {
     expect(mockSend).toHaveBeenCalledTimes(2);
   });
 
-  it('includes year and season_type in the filter', async () => {
+  it('limits the index query to the requested season', async () => {
     mockSend.mockResolvedValueOnce({ Items: [], LastEvaluatedKey: undefined });
     await getGamesBySeason(TABLE, '2024', '2');
     const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
     const values = cmd.input.ExpressionAttributeValues as Record<string, string>;
     expect(Object.values(values)).toContain('2024');
-    expect(Object.values(values)).toContain('2');
+    expect(cmd.input.IndexName).toBe('byYear');
+    expect(values[':prefix']).toBe('SEASON#2024#TYPE#2#WEEK#');
   });
 
   it('passes ExclusiveStartKey on subsequent pages', async () => {
@@ -178,7 +178,7 @@ describe('getGamesByYear', () => {
     expect(result).toEqual([mockGame]);
   });
 
-  it('paginates through multiple scan pages', async () => {
+  it('paginates through multiple query pages', async () => {
     mockSend
       .mockResolvedValueOnce({ Items: [mockGame], LastEvaluatedKey: { pk: 'x' } })
       .mockResolvedValueOnce({ Items: [], LastEvaluatedKey: undefined });
@@ -187,12 +187,13 @@ describe('getGamesByYear', () => {
     expect(mockSend).toHaveBeenCalledTimes(2);
   });
 
-  it('includes year in the filter expression', async () => {
+  it('queries the index for the requested year', async () => {
     mockSend.mockResolvedValueOnce({ Items: [], LastEvaluatedKey: undefined });
     await getGamesByYear(TABLE, '2025');
     const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
     const values = cmd.input.ExpressionAttributeValues as Record<string, string>;
-    expect(Object.values(values)).toContain('2025');
+    expect(cmd.input.IndexName).toBe('byYear');
+    expect(values).toEqual({ ':year': '2025' });
   });
 
   it('returns an empty array when there are no games', async () => {

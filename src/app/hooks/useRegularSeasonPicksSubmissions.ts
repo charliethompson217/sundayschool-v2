@@ -5,7 +5,7 @@ import { usePicksSubmissions } from './usePicksSubmissions';
 
 export function useRegularSeasonPicksSubmissions(year: number) {
   return usePicksSubmissions<RegularSeasonPicksSubmission>({
-    queryKey: 'regularSeasonPicksSubmissions',
+    seasonType: '2',
     year,
     getFn: getRegularSeasonPicksSubmissions,
     submitFn: submitRegularSeasonPicks,

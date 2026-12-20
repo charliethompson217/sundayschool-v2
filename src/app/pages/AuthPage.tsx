@@ -1,21 +1,32 @@
 import { useState, type FormEvent } from 'react';
 import { Alert, Anchor, Button, Loader, PasswordInput, Stack, Tabs, Text, TextInput, Title } from '@mantine/core';
+import { useSessionStorage } from '@mantine/hooks';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useSearchParams } from 'react-router-dom';
 
 import { InviteCodeSchema } from '@/types/signup';
-import { getSignupStatus } from '../API/signupFunctions';
+import { signupStatusQuery } from '../API/signupFunctions';
 import { useAuth } from '../context/auth/useAuth';
 
 export default function AuthPage() {
   const { isAuthenticated, signIn, signUp, confirmSignUp, resendSignUpCode } = useAuth();
   const [params, setParams] = useSearchParams();
-  const signupStatus = useQuery({ queryKey: ['signup-status'], queryFn: getSignupStatus, enabled: !isAuthenticated });
+  const signupStatus = useQuery({ ...signupStatusQuery, enabled: !isAuthenticated });
   const mode = signupStatus.data?.mode;
   const inviteFromLink = params.get('invite')?.trim() || '';
 
-  const [tab, setTab] = useState<string | null>(null);
-  const activeTab = tab ?? (inviteFromLink || mode === 'setup' ? 'signup' : 'signin');
+  const tab = params.get('auth');
+  const [confirmationEmail, setConfirmationEmail] = useSessionStorage({
+    key: 'signup-confirmation-email',
+    defaultValue: '',
+    getInitialValueInEffect: false,
+  });
+  const activeTab =
+    tab === 'signup' || tab === 'signin'
+      ? tab
+      : confirmationEmail || inviteFromLink || mode === 'setup'
+        ? 'signup'
+        : 'signin';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -26,27 +37,24 @@ export default function AuthPage() {
   const [username, setUsername] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [signupCode, setSignupCode] = useState('');
-  const [confirmationEmail, setConfirmationEmail] = useState('');
   const [confirmationCode, setConfirmationCode] = useState('');
 
   if (isAuthenticated) return <Navigate to="/" replace />;
 
-  function changeTab(value: string | null) {
-    setTab(value);
+  function changeTab(value: string | null, removeInvite = false) {
+    if (!value) return;
+    const next = new URLSearchParams(params);
+    next.set('auth', value);
+    if (removeInvite) next.delete('invite');
+    setParams(next, { replace: true });
     setError(null);
     setNotice(null);
   }
 
-  function beginConfirmation(address: string) {
+  function beginConfirmation(address: string, removeInvite = false) {
     setConfirmationEmail(address);
     setConfirmationCode('');
-    changeTab('signup');
-  }
-
-  function removeInvite() {
-    const next = new URLSearchParams(params);
-    next.delete('invite');
-    setParams(next, { replace: true });
+    changeTab('signup', removeInvite);
   }
 
   async function submit(action: () => Promise<void>, fallbackError: string) {
@@ -90,23 +98,17 @@ export default function AuthPage() {
       }
 
       const address = email.trim();
-      try {
-        await signUp(address, password, {
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          username: username.trim(),
-          setupCode: mode === 'setup' ? submittedCode : undefined,
-          inviteCode: mode === 'invite' ? submittedCode : undefined,
-        });
-      } catch (err) {
-        void signupStatus.refetch();
-        throw err;
-      }
+      await signUp(address, password, {
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        username: username.trim(),
+        setupCode: mode === 'setup' ? submittedCode : undefined,
+        inviteCode: mode === 'invite' ? submittedCode : undefined,
+      });
       setPassword('');
       setConfirmPassword('');
       setSignupCode('');
-      beginConfirmation(address);
-      if (inviteFromLink) removeInvite();
+      beginConfirmation(address, Boolean(inviteFromLink));
     }, 'Signup failed. Try again.');
   }
 
@@ -120,7 +122,6 @@ export default function AuthPage() {
       setPassword('');
       changeTab('signin');
       setNotice('Email confirmed.');
-      void signupStatus.refetch();
     }, 'Confirmation failed. Try again.');
   }
 
@@ -265,10 +266,7 @@ export default function AuthPage() {
                   <Anchor
                     component="button"
                     type="button"
-                    onClick={() => {
-                      changeTab('signup');
-                      removeInvite();
-                    }}
+                    onClick={() => changeTab('signup', true)}
                     disabled={submitting}
                   >
                     Use a different invite code

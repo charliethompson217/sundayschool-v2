@@ -1,10 +1,12 @@
-import { Fragment, type ReactNode, useState } from 'react';
+import { Suspense, type ReactNode } from 'react';
+import { useLocalStorage } from '@mantine/hooks';
 
 import { Alert, Badge, Button, Group, Loader, Paper, Stack, Text, Title } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 
+import { fileDeadlinesQuery } from '@/app/API/scheduleFunctions';
 import { useAuth } from '@/app/context/auth/useAuth';
 import linkClasses from '@/components/shared/ScheduleLink.module.css';
 import { formatScheduleDate, getWeekLabel } from '@/components/shared/scheduleDisplay';
@@ -17,13 +19,13 @@ import classes from './WeekListPage.module.css';
 export interface PicksNavigation {
   year: number;
   week: string | null;
+  weeks: WeekMeta[];
   listLink: string;
   weekLink: (week: string) => string;
 }
 
 interface WeekListPageProps<T> extends PicksNavigation {
   kind: PickKind;
-  queryFn: () => Promise<WeekMeta[]>;
   submissions: Record<number, T>;
   submitPicks: (year: number, seasonType: number, week: number, submission: T) => Promise<void>;
   renderForm: (props: {
@@ -125,7 +127,7 @@ export default function WeekListPage<T>({
   week,
   listLink,
   weekLink,
-  queryFn,
+  weeks,
   submissions,
   submitPicks,
   renderForm,
@@ -137,19 +139,19 @@ export default function WeekListPage<T>({
   const inactiveNotice = inactive && (
     <Alert color="orange">Your player status is inactive. You can view saved picks and results.</Alert>
   );
-  const [showPast, setShowPast] = useState<boolean | null>(null);
-  const {
-    data: weekMetas,
-    isPending,
-    isError,
-  } = useQuery({
-    queryKey: ['pickSchedule', year, kind],
-    queryFn,
-    refetchInterval: 30_000,
+  const [showPast, setShowPast] = useLocalStorage<boolean | null>({
+    key: `past-weeks:${user?.id}:${year}:${kind}`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
   });
+  const fileDeadlines = useQuery({ ...fileDeadlinesQuery(String(year)), enabled: kind === 'regular' && !week });
+  const deadlines = new Map(fileDeadlines.data?.map((meta) => [meta.week, meta.file_submission_closes_at]));
+  const weekMetas = weeks
+    .map((meta) => ({ ...meta, file_submission_closes_at: deadlines.get(meta.week) }))
+    .sort((a, b) => Number(a.week) - Number(b.week));
   const playoff = kind === 'playoff';
   const period = playoff ? 'rounds' : 'weeks';
-  const selected = weekMetas?.find((meta) => meta.week === week);
+  const selected = weekMetas.find((meta) => meta.week === week);
   const selectedStatus = selected && getWeekStatus(selected);
 
   if (week) {
@@ -165,11 +167,7 @@ export default function WeekListPage<T>({
         </Group>
         {selected && <Title order={2}>{getWeekLabel(selected)}</Title>}
         {inactiveNotice}
-        {isPending ? (
-          <Loader aria-label="Loading schedule" />
-        ) : isError && !weekMetas ? (
-          <Alert color="red">Failed to load the schedule.</Alert>
-        ) : !selected ? (
+        {!selected ? (
           <Alert>This {playoff ? 'round' : 'week'} is unavailable.</Alert>
         ) : selectedStatus === 'upcoming' ? (
           <WeekRow meta={selected} saved={false} to={weekLink(selected.week)} />
@@ -178,7 +176,7 @@ export default function WeekListPage<T>({
         ) : isErrorSubmissions ? (
           <Alert color="red">Failed to load your {playoff ? 'bets' : 'picks'}.</Alert>
         ) : (
-          <Fragment key={selected.week}>
+          <Suspense key={selected.week} fallback={<Loader aria-label="Loading picks form" />}>
             {renderForm({
               weekMeta: selected,
               onSubmit: (submission) =>
@@ -186,14 +184,11 @@ export default function WeekListPage<T>({
               existingSubmission: submissions[Number(selected.week)],
               readOnly: inactive || selectedStatus === 'closed',
             })}
-          </Fragment>
+          </Suspense>
         )}
       </Stack>
     );
   }
-
-  if (isPending) return <Loader aria-label="Loading schedule" />;
-  if (!weekMetas) return <Alert color="red">Failed to load the schedule.</Alert>;
 
   const openWeeks = weekMetas.filter((meta) => ['open', 'file-open'].includes(getWeekStatus(meta)));
   const upcomingWeeks = weekMetas.filter((meta) => getWeekStatus(meta) === 'upcoming');

@@ -2,7 +2,6 @@ import { Resource } from 'sst';
 
 import { scoreRegularSeasonWeek } from '@/types/regular-season-scoring';
 import type { WeeklyResultsResponse } from '@/types/results';
-import { getPicksRoster } from '../../db/picks/player-picks';
 import { getWeekMeta } from '../../db/schedules/schedules';
 import { withAuth } from '../../utils/auth/cognito-auth';
 import { json, parsePathParams } from '../../utils/http';
@@ -19,8 +18,7 @@ export const handler = withAuth(async (event, user) => {
     return json(404, { error: 'Results are not available for this week' });
   }
 
-  const roster = await getPicksRoster();
-  const { games, submissions, rankVisible, archivedNames } = await getWeeklyScoringInputs(meta, now, roster);
+  const { games, submissions, rankVisible, archivedNames, roster } = await getWeeklyScoringInputs(meta, now);
   const scores = scoreRegularSeasonWeek(games, submissions);
   const names = new Map(archivedNames);
   return json(200, {

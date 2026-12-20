@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import p5 from 'p5';
 import { useComputedColorScheme } from '@mantine/core';
 
@@ -6,8 +6,7 @@ import type { GamePickDraft } from '@/types/submissions';
 import { getTeamName } from '@/types/teams';
 
 type RankTeamsProps = {
-  matchups: GamePickDraft[];
-  value: GamePickDraft[];
+  drafts: GamePickDraft[];
   onChange: (ranked: GamePickDraft[]) => void;
 };
 
@@ -19,9 +18,11 @@ const BADGE_W = 36;
 const SCROLL_ZONE = 80; // px from viewport top/bottom edge that triggers auto-scroll
 const MAX_SCROLL_SPEED = 10; // px per frame at the edge
 
-export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
+export function RankTeams({ drafts, onChange }: RankTeamsProps) {
+  const [initialOrder] = useState(() => [...drafts]);
   const containerRef = useRef<HTMLDivElement>(null);
   const onChangeRef = useRef(onChange);
+  const redrawRef = useRef<() => void>(() => undefined);
   const colorSchemeRef = useRef<'light' | 'dark'>('dark');
 
   const colorScheme = useComputedColorScheme('dark');
@@ -32,21 +33,16 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
 
   useEffect(() => {
     colorSchemeRef.current = colorScheme;
+    redrawRef.current();
   }, [colorScheme]);
-
-  const matchupsKey = matchups
-    .map((d) => d.gameId)
-    .sort()
-    .join(',');
 
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const initialOrder: GamePickDraft[] = value.length === matchups.length ? [...value] : [...matchups];
-
     const availableW = (containerRef.current.parentElement?.clientWidth ?? MAX_CANVAS_W) - RIGHT_MARGIN;
     const canvasW = Math.min(MAX_CANVAS_W, Math.max(200, availableW));
 
+    let cancelScroll = () => {};
     const sketch = (p: p5) => {
       const n = initialOrder.length;
       const canvasH = n * ROW_H + PAD * 2;
@@ -153,8 +149,9 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
         canvas.parent(containerRef.current!);
         // Prevent page scroll while dragging on touch devices
         canvas.elt.style.touchAction = 'none';
-        canvas.elt.addEventListener('touchmove', (e: Event) => e.preventDefault(), { passive: false });
         p.textFont('sans-serif');
+        p.noLoop();
+        redrawRef.current = () => p.redraw();
 
         initialOrder.forEach((draft, i) => {
           slots.push(new RankSlot(draft, i));
@@ -200,6 +197,7 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
           // held item tracks correctly even though no mouse event fired.
           mouseCapY = Math.max(0, Math.min(canvasH, mouseCapY + speed));
           swapToSlot(slotAtY(mouseCapY));
+          p.redraw();
           scrollRAF = requestAnimationFrame(tickAutoScroll);
         } else {
           scrollRAF = null;
@@ -212,7 +210,7 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
           scrollRAF = null;
         }
       };
-      // ------------------------------------------------------
+      cancelScroll = cancelAutoScroll;
 
       const dragStarted = () => {
         const mx = p.mouseX;
@@ -222,6 +220,7 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
         holding = true;
         itemHeld = slotAtY(my);
         slots[itemHeld].startDrag();
+        p.redraw();
       };
 
       const draggingOver = () => {
@@ -230,17 +229,20 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
         if (mouseCapY >= 0 && mouseCapY <= canvasH) {
           swapToSlot(slotAtY(mouseCapY));
         }
+        p.redraw();
         // Kick off the auto-scroll RAF loop if not already running
         if (scrollRAF === null) scrollRAF = requestAnimationFrame(tickAutoScroll);
       };
 
       const dragStopped = () => {
+        if (!holding) return;
         holding = false;
         cancelAutoScroll();
         if (itemHeld !== -1) {
           slots[itemHeld].endDrag();
           itemHeld = -1;
         }
+        p.redraw();
         onChangeRef.current(slots.map((s) => s.draft));
       };
 
@@ -265,9 +267,12 @@ export function RankTeams({ matchups, value, onChange }: RankTeamsProps) {
     };
 
     const myP5 = new p5(sketch);
-    return () => myP5.remove();
-    // Only re-init when the set of matchups changes; value/onChange are intentionally handled via refs
-  }, [matchupsKey]);
+    return () => {
+      cancelScroll();
+      redrawRef.current = () => undefined;
+      myP5.remove();
+    };
+  }, [initialOrder]);
 
   return <div ref={containerRef} style={{ display: 'inline-block', userSelect: 'none' }} />;
 }

@@ -8,9 +8,8 @@ import type { WeekMetaRecord } from '@/types/schedules';
 import type { User } from '@/types/users';
 import { getGamesByWeek } from '../../db/espn/reads';
 import { getAllUsersWeekPicks, getUserSeasonPicks } from '../../db/picks/picks';
-import { getPicksRoster } from '../../db/picks/player-picks';
 import { getWeekGames, listSeasonWeekMetas } from '../../db/schedules/schedules';
-import { getWeeklyScoringInputs, isResultsWeekAvailable } from './weekly-scoring';
+import { getSeasonScoringInputs, isResultsWeekAvailable } from './weekly-scoring';
 
 export async function getPublishedPlayoffRounds(year: string) {
   const weeks = await listSeasonWeekMetas(Resource.SchedulesTable.name, year, '3');
@@ -22,22 +21,18 @@ export async function getPublishedPlayoffRounds(year: string) {
     .sort((a, b) => a.number - b.number);
 }
 
-export async function getPlayoffOpeningBalances(
-  year: string,
-  now: number,
-  wildcard: WeekMetaRecord,
-  roster: ReadonlyMap<string, User>,
-) {
+export async function getPlayoffOpeningBalances(year: string, now: number, wildcard: WeekMetaRecord) {
   const weeks = (await listSeasonWeekMetas(Resource.SchedulesTable.name, year, '2'))
     .filter((week) => isResultsWeekAvailable(week, now))
     .sort((a, b) => Number(a.week) - Number(b.week));
   if (weeks.length !== 18 || weeks.some((week, index) => Number(week.week) !== index + 1)) return null;
-  const inputs = await Promise.all(weeks.map((week) => getWeeklyScoringInputs(week, now, roster)));
+  const { inputs, roster } = await getSeasonScoringInputs(year, weeks, now);
   if (inputs.some(({ games }) => !games.length || games.some((game) => game.winner === null))) return null;
   const scores = scoreSeasonFromSubmissions(inputs, new Set(wildcard.playoff_excluded_player_ids));
   return {
     balances: new Map(scores.map((row) => [row.playerId, row.openingPlayoffBucks])),
     names: new Map(inputs.flatMap((week) => week.archivedNames)),
+    roster,
   };
 }
 
@@ -88,7 +83,7 @@ export async function getPlayoffBudget(
   const wildcard = round === 1 ? meta : rounds.find(({ number }) => number === 1)?.meta;
   if (!wildcard) return { status: 'previous-round' };
 
-  const opening = await getPlayoffOpeningBalances(meta.year, now, wildcard, await getPicksRoster());
+  const opening = await getPlayoffOpeningBalances(meta.year, now, wildcard);
   if (!opening) return { status: 'regular-season' };
   const balance = opening.balances.get(playerId);
   if (balance === undefined) return { status: 'ineligible' };

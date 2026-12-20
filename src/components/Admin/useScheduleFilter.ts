@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 
-import { getScheduleWeeks } from '@/app/API/adminFunctions';
+import { scheduleWeeksQuery } from '@/app/API/adminFunctions';
 
 const now = new Date();
 export const currentSeason = now.getFullYear() - (now.getMonth() < 2 ? 1 : 0);
@@ -31,10 +31,7 @@ export function useScheduleFilter(storagePrefix: 'scheduleWeekList' | 'adminPick
     setParams(next);
   }
 
-  const schedule = useQuery({
-    queryKey: ['scheduleWeeks', filter],
-    queryFn: () => getScheduleWeeks(filter),
-  });
+  const schedule = useQuery(scheduleWeeksQuery(year, seasonType));
   const weeks = [...(schedule.data ?? [])].sort((a, b) => Number(a.week) - Number(b.week));
 
   return { params, setParams, filter, changeFilter, schedule, weeks };

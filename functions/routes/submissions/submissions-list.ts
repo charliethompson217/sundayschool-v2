@@ -16,7 +16,7 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
   const { year, seasonType } = pathResult.params;
 
   const tableName = Resource.PicksTable.name;
-  const records = await getUserSeasonPicks(tableName, user.id, year, seasonType);
+  const records = await getUserSeasonPicks(tableName, user.id, year, seasonType, true);
 
   const byWeek = Object.fromEntries(records.map((r) => [parseInt(r.week, 10), r.picks]));
 

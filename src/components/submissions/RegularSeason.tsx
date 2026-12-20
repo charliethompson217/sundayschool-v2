@@ -1,11 +1,13 @@
-import RegularSeasonPicksForm from '@/components/submissions/RegularSeasonPicksForm';
-import { getRegularSeasonWeekMetas } from '@/app/API/scheduleFunctions';
+import { lazy } from 'react';
+
 import { useRegularSeasonPicksSubmissions } from '@/app/hooks/useRegularSeasonPicksSubmissions';
 import type { RegularSeasonPicksSubmission } from '@/types/submissions';
 
 import WeekListPage, { type PicksNavigation } from './WeekListPage';
 
-export default function RegularSeason({ year, week, listLink, weekLink }: PicksNavigation) {
+const RegularSeasonPicksForm = lazy(() => import('@/components/submissions/RegularSeasonPicksForm'));
+
+export default function RegularSeason({ year, week, weeks, listLink, weekLink }: PicksNavigation) {
   const { submissions, submitPicks, isLoadingSubmissions, isErrorSubmissions } = useRegularSeasonPicksSubmissions(year);
 
   return (
@@ -13,9 +15,9 @@ export default function RegularSeason({ year, week, listLink, weekLink }: PicksN
       kind="regular"
       year={year}
       week={week}
+      weeks={weeks}
       listLink={listLink}
       weekLink={weekLink}
-      queryFn={() => getRegularSeasonWeekMetas(year)}
       submissions={submissions}
       submitPicks={submitPicks}
       isLoadingSubmissions={isLoadingSubmissions}

@@ -1,12 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Alert, Group, Loader, SegmentedControl, Select, Stack, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 
 import PlayOffs from '@/components/submissions/PlayOffs';
 import RegularSeason from '@/components/submissions/RegularSeason';
-import { getPublishedWeekMetas } from '@/app/API/scheduleFunctions';
-import { useAuth } from '@/app/context/auth/useAuth';
+import { publishedSchedulesQuery } from '@/app/API/scheduleFunctions';
 import { isWeekClosed, isWeekNotYetOpen } from '@/components/submissions/weekUtils';
 import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { PickKind } from '@/types/submissions';
@@ -17,29 +16,18 @@ const phases: { label: string; value: PickKind }[] = [
 ];
 
 export default function SubmitPicksRoute() {
-  const { refreshUser } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedWeek = searchParams.get('week');
 
+  const previousWeekRef = useRef(selectedWeek);
   useEffect(() => {
-    window.scrollTo(0, 0);
+    if (previousWeekRef.current !== selectedWeek) {
+      previousWeekRef.current = selectedWeek;
+      window.scrollTo(0, 0);
+    }
   }, [selectedWeek]);
 
-  useEffect(() => {
-    function refreshStatus() {
-      void refreshUser();
-    }
-
-    refreshStatus();
-    window.addEventListener('focus', refreshStatus);
-    return () => window.removeEventListener('focus', refreshStatus);
-  }, [refreshUser]);
-
-  const schedule = useQuery({
-    queryKey: ['publishedSchedules'],
-    queryFn: getPublishedWeekMetas,
-    refetchInterval: 60_000,
-  });
+  const schedule = useQuery(publishedSchedulesQuery);
 
   if (schedule.isPending) return <Loader aria-label="Loading seasons" />;
   if (schedule.isError && !schedule.data) return <Alert color="red">Failed to load the schedule.</Alert>;
@@ -99,9 +87,23 @@ export default function SubmitPicksRoute() {
         </Group>
       )}
       {phase === 'regular' ? (
-        <RegularSeason key={year} year={Number(year)} week={week} listLink={listLink} weekLink={weekLink} />
+        <RegularSeason
+          key={year}
+          year={Number(year)}
+          week={week}
+          weeks={yearWeeks.filter((meta) => meta.kind === phase)}
+          listLink={listLink}
+          weekLink={weekLink}
+        />
       ) : (
-        <PlayOffs key={year} year={Number(year)} week={week} listLink={listLink} weekLink={weekLink} />
+        <PlayOffs
+          key={year}
+          year={Number(year)}
+          week={week}
+          weeks={yearWeeks.filter((meta) => meta.kind === phase)}
+          listLink={listLink}
+          weekLink={weekLink}
+        />
       )}
     </Stack>
   );

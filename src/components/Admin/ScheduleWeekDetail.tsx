@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import '@mantine/dates/styles.css';
+import { useMemo, useState } from 'react';
+import { useSessionStorage } from '@mantine/hooks';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -22,11 +24,14 @@ import {
 } from '@mantine/core';
 import { DateTimePicker } from '@mantine/dates';
 
-import { getScheduleWeekDetail, updateScheduleWeek } from '@/app/API/adminFunctions';
-import { getSeasonLeaderboard } from '@/app/API/scoreFunctions';
+import { updateScheduleWeek } from '@/app/API/adminFunctions';
+import { keys } from '@/app/API/queryKeys';
+import { weekDetailQuery } from '@/app/API/scheduleFunctions';
+import { seasonLeaderboardQuery } from '@/app/API/scoreFunctions';
+import { useAuth } from '@/app/context/auth/useAuth';
 import { getWeekLabel } from '@/components/shared/scheduleDisplay';
 import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
-import type { ScheduleGame, WeekDetail, WeekMeta, WeekUpdateBody } from '@/types/schedules';
+import type { ScheduleGame, WeekMeta, WeekUpdateBody } from '@/types/schedules';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -170,59 +175,54 @@ interface Props {
 
 export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const [, setSearchParams] = useSearchParams();
   const localTimeZone = useMemo(() => getLocalTimeZoneLabel(), []);
 
-  const {
-    data: detail,
-    isLoading,
-    isError,
-  } = useQuery<WeekDetail>({
-    queryKey: ['scheduleWeekDetail', year, seasonType, week],
-    queryFn: () => getScheduleWeekDetail(year, seasonType, week),
-  });
+  const { data: detail, isLoading } = useQuery(weekDetailQuery(year, seasonType, week));
   const isWildcard = detail?.meta.kind === 'playoff' && getPlayoffRoundNumber(detail.meta) === 1;
   const roster = useQuery({
-    queryKey: ['seasonLeaderboard', year],
-    queryFn: () => getSeasonLeaderboard(year),
+    ...seasonLeaderboardQuery(year),
     enabled: isWildcard,
   });
 
-  const [metaForm, setMetaForm] = useState<MetaFormState>({
-    is_published: false,
-    submission_opens_at: null,
-    submission_closes_at: null,
-    notes: '',
-    round_name: '',
-    playoff_excluded_player_ids: [],
+  const [draft, setDraft, clearDraft] = useSessionStorage<{
+    meta: Partial<MetaFormState>;
+    games: Record<string, Partial<GameFormState>>;
+  } | null>({
+    key: `schedule-draft:${user?.id}:${year}:${seasonType}:${week}`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
   });
   const [closesAtError, setClosesAtError] = useState<string | null>(null);
-  const [gamesForms, setGamesForms] = useState<Record<string, GameFormState>>({});
-  const [initialized, setInitialized] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
-
-  useEffect(() => {
-    if (!detail || initialized) return;
-    setMetaForm(metaToFormState(detail.meta));
-    setGamesForms(Object.fromEntries(detail.games.map((g) => [g.game_id, gameToFormState(g)])));
-    setInitialized(true);
-  }, [detail, initialized]);
+  const metaForm = detail ? { ...metaToFormState(detail.meta), ...draft?.meta } : null;
+  const gamesForms = Object.fromEntries(
+    (detail?.games ?? []).map((game) => [game.game_id, { ...gameToFormState(game), ...draft?.games[game.game_id] }]),
+  );
 
   const saveMutation = useMutation({
     mutationFn: () =>
-      updateScheduleWeek(year, seasonType, week, buildSaveBody(detail!.meta, metaForm, gamesForms, detail!.games)),
-    onSuccess: (data) => {
+      updateScheduleWeek(year, seasonType, week, buildSaveBody(detail!.meta, metaForm!, gamesForms, detail!.games)),
+    onSuccess: async (data) => {
+      const detailKey = keys.weekDetail(year, seasonType, week);
+      await queryClient.cancelQueries({ queryKey: detailKey });
       const feed = new Map(detail?.games.map((game) => [game.game_id, game.espn]));
-      queryClient.setQueryData(['scheduleWeekDetail', year, seasonType, week], {
+      queryClient.setQueryData(detailKey, {
         ...data,
         games: data.games.map((game) => ({ ...game, espn: feed.get(game.game_id) })),
       });
-      queryClient.invalidateQueries({ queryKey: ['scheduleWeeks'] });
-      queryClient.invalidateQueries({ queryKey: ['publishedSchedules'] });
-      queryClient.invalidateQueries({ queryKey: ['pickSchedule'] });
-      setMetaForm(metaToFormState(data.meta));
-      setGamesForms(Object.fromEntries(data.games.map((g) => [g.game_id, gameToFormState(g)])));
+      void queryClient.invalidateQueries({ queryKey: keys.scheduleWeeks(year, seasonType) });
+      void queryClient.invalidateQueries({ queryKey: keys.publishedSchedules });
+      void queryClient.invalidateQueries({ queryKey: keys.playoffResults(year) });
+      void queryClient.invalidateQueries({ queryKey: keys.playoffBudgets(year) });
+      if (seasonType === '2') {
+        void queryClient.invalidateQueries({ queryKey: keys.fileDeadlines(year) });
+        void queryClient.invalidateQueries({ queryKey: keys.weeklyResults(year, week) });
+        void queryClient.invalidateQueries({ queryKey: keys.seasonLeaderboard(year) });
+      }
+      clearDraft();
       setSaveError(null);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 4000);
@@ -238,13 +238,13 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   }
 
   function updateMeta<K extends keyof MetaFormState>(key: K, value: MetaFormState[K]) {
-    setMetaForm((prev) => ({ ...prev, [key]: value }));
+    setDraft((prev) => ({ meta: { ...prev?.meta, [key]: value }, games: prev?.games ?? {} }));
   }
 
   function updateGame(gameId: string, updates: Partial<GameFormState>) {
-    setGamesForms((prev) => ({
-      ...prev,
-      [gameId]: { ...prev[gameId], ...updates },
+    setDraft((prev) => ({
+      meta: prev?.meta ?? {},
+      games: { ...prev?.games, [gameId]: { ...prev?.games[gameId], ...updates } },
     }));
   }
 
@@ -259,8 +259,8 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
           </Grid.Col>
           <Grid.Col span={{ base: 12, md: 8 }}>
             <Stack gap="sm">
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Skeleton key={i} height={110} radius="md" />
+              {Array.from({ length: 5 }, (_, index) => `game-${index}`).map((key) => (
+                <Skeleton key={key} height={110} radius="md" />
               ))}
             </Stack>
           </Grid.Col>
@@ -269,7 +269,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
     );
   }
 
-  if (isError || !detail) {
+  if (!detail || !metaForm) {
     return (
       <Stack gap="md">
         <Button variant="subtle" w="fit-content" px={0} onClick={handleBack}>
@@ -347,7 +347,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
       )}
 
       {locked && <Alert color="blue">This round’s schedule and spreads were locked at publication.</Alert>}
-      <fieldset disabled={locked} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <fieldset disabled={locked || saveMutation.isPending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <Grid gutter="lg">
           <Grid.Col span={{ base: 12, md: 4 }}>
             <Paper withBorder p="lg" radius="md" h="100%">

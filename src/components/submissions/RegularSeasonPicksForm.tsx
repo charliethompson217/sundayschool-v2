@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
+import { useSessionStorage } from '@mantine/hooks';
 
 import {
   Alert,
@@ -17,14 +18,16 @@ import {
 import { IconCircleCheck, IconLock } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
-import { getWeekLineup } from '@/app/API/scheduleFunctions';
+import { weekDetailQuery, weekDetailToWeekLineup } from '@/app/API/scheduleFunctions';
 import { useAuth } from '@/app/context/auth/useAuth';
 import type { WeekMeta } from '@/types/schedules';
 import type { GamePickDraft, RegularSeasonPicksSubmission, ScheduledMatchup, WeekLineup } from '@/types/submissions';
 import { getTeamName, type TeamID, type TeamSelection } from '@/types/teams';
 
 import ChooseTeam from './ChooseTeam';
-import RankTeams from './RankTeams';
+import { useDeadlineClock } from './useDeadlineClock';
+
+const RankTeams = lazy(() => import('./RankTeams'));
 
 type FormStep = 1 | 2 | 3 | 'review';
 
@@ -45,7 +48,7 @@ const STEP_DESCRIPTIONS: Record<FormStep, string> = {
 const draftFromMatchup = (sm: ScheduledMatchup, winner: TeamID | null = null): GamePickDraft => ({
   gameId: sm.gameId,
   matchup: sm.matchup,
-  winner,
+  winner: winner && sm.matchup.includes(winner) ? winner : null,
 });
 
 type Props = {
@@ -57,37 +60,26 @@ type Props = {
 export function RegularSeasonPicksForm({ weekMeta, onSubmit, existingSubmission }: Props) {
   const { user } = useAuth();
   const inactive = user?.isActive === false;
-  const {
-    data: lineup,
-    isLoading: isLoadingLineup,
-    isError: isLineupError,
-  } = useQuery({
-    queryKey: ['weekLineup', weekMeta.year, weekMeta.season_type, weekMeta.week],
-    queryFn: () => getWeekLineup(weekMeta),
+  const { data: lineup, isLoading: isLoadingLineup } = useQuery({
+    ...weekDetailQuery(weekMeta.year, weekMeta.season_type, weekMeta.week),
+    select: weekDetailToWeekLineup,
   });
-
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   if (isLoadingLineup) {
     return <Loader />;
   }
 
-  if (isLineupError || !lineup) {
+  if (!lineup) {
     return <Text c="red">Failed to load week details. Please try again.</Text>;
   }
 
   return (
     <RegularSeasonPicksFormInner
-      key={inactive ? 'inactive' : 'active'}
+      draftKey={`regular-picks:${user?.id}:${weekMeta.year}:${weekMeta.week}`}
       lineup={lineup}
       inactive={inactive}
       onSubmit={onSubmit}
       existingSubmission={existingSubmission}
-      now={now}
     />
   );
 }
@@ -97,14 +89,22 @@ type InnerProps = {
   inactive: boolean;
   onSubmit: (submission: RegularSeasonPicksSubmission) => Promise<void>;
   existingSubmission?: RegularSeasonPicksSubmission;
-  now: number;
+  draftKey: string;
 };
 
-function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmission, now }: InnerProps) {
+function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmission, draftKey }: InnerProps) {
   const rankScheduled = lineup.scheduledMatchups.filter((sm) => sm.gameType === 'rank');
   const fileScheduled = lineup.scheduledMatchups.filter((sm) => sm.gameType === 'file');
 
-  const isResubmission = existingSubmission !== undefined;
+  const [isResubmission] = useState(existingSubmission !== undefined);
+  const now = Date.now();
+  useDeadlineClock(
+    Math.min(
+      ...[lineup.kickoff, ...fileScheduled.map((game) => game.startsAt)]
+        .map((date) => Date.parse(date))
+        .filter((deadline) => deadline > now),
+    ),
+  );
 
   const rankOpen = rankScheduled.length > 0 && now < Date.parse(lineup.kickoff);
   const openFileIds = new Set(
@@ -112,47 +112,55 @@ function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmi
   );
   const readOnly = inactive || (!rankOpen && openFileIds.size === 0);
   const fileOnly = !readOnly && !rankOpen;
-  const [requestedStep, setRequestedStep] = useState<FormStep>(1);
+  const [requestedStep, setRequestedStep, clearStep] = useSessionStorage<FormStep>({
+    key: `${draftKey}:step`,
+    defaultValue: 1,
+    getInitialValueInEffect: false,
+  });
   const steps: FormStep[] = fileOnly ? [3, 'review'] : openFileIds.size > 0 ? [1, 2, 3, 'review'] : [1, 2, 'review'];
   const step = readOnly ? 'review' : steps.includes(requestedStep) ? requestedStep : steps[0];
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const [rankedDrafts, setRankedDrafts] = useState<GamePickDraft[]>(() => {
-    const picks = existingSubmission?.rankedPicks ?? [];
-    const selected = new Map(picks.map((pick) => [pick.gameId, pick.winner]));
-    const scheduled = new Map(rankScheduled.map((game) => [game.gameId, game]));
-    const ordered = [
-      ...picks.flatMap(({ gameId }) => {
-        const game = scheduled.get(gameId);
-        return game ? [game] : [];
-      }),
-      ...rankScheduled.filter((game) => !selected.has(game.gameId)),
-    ];
-    return ordered.map((game) => draftFromMatchup(game, selected.get(game.gameId)));
+  const [rankedEdits, setRankedEdits, clearRankedEdits] = useSessionStorage<GamePickDraft[] | null>({
+    key: `${draftKey}:rank`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
+  });
+  const [fileEdits, setFileEdits, clearFileEdits] = useSessionStorage<GamePickDraft[] | null>({
+    key: `${draftKey}:file`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
   });
 
-  const [filedDrafts, setFiledDrafts] = useState<GamePickDraft[]>(() => {
-    const picks = new Map(existingSubmission?.filedPicks.map((pick) => [pick.gameId, pick.winner]));
-    return fileScheduled.map((game) => draftFromMatchup(game, picks.get(game.gameId)));
-  });
+  const picks = rankedEdits ?? existingSubmission?.rankedPicks ?? [];
+  const selected = new Map(picks.map((pick) => [pick.gameId, pick.winner]));
+  const scheduled = new Map(rankScheduled.map((game) => [game.gameId, game]));
+  const ordered = [
+    ...picks.flatMap(({ gameId }) => {
+      const game = scheduled.get(gameId);
+      return game ? [game] : [];
+    }),
+    ...rankScheduled.filter((game) => !selected.has(game.gameId)),
+  ];
+  const rankedDrafts = ordered.map((game) => draftFromMatchup(game, selected.get(game.gameId)));
+  const filePicks = new Map((fileEdits ?? existingSubmission?.filedPicks)?.map((pick) => [pick.gameId, pick.winner]));
+  const filedDrafts = fileScheduled.map((game) => draftFromMatchup(game, filePicks.get(game.gameId)));
 
   function updateWinner(
-    setter: React.Dispatch<React.SetStateAction<GamePickDraft[]>>,
+    drafts: GamePickDraft[],
+    setter: (drafts: GamePickDraft[]) => void,
     gameId: string,
     selection: TeamSelection,
   ) {
     const winner = selection === 'TIE' ? null : selection;
-    setter((prev) => prev.map((d) => (d.gameId === gameId ? { ...d, winner } : d)));
+    setter(drafts.map((d) => (d.gameId === gameId ? { ...d, winner } : d)));
   }
 
   function handleRankOrderChange(ranked: GamePickDraft[]) {
-    setRankedDrafts((prev) => {
-      // Re-map against prev to pick up any winner changes made after the initial render
-      const byGameId = Object.fromEntries(prev.map((d) => [d.gameId, d]));
-      return ranked.map((d) => byGameId[d.gameId]);
-    });
+    const byGameId = new Map(rankedDrafts.map((draft) => [draft.gameId, draft]));
+    setRankedEdits(ranked.map((draft) => byGameId.get(draft.gameId) ?? draft));
   }
 
   async function handleSubmit() {
@@ -171,6 +179,9 @@ function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmi
     setSubmitError(null);
     try {
       await onSubmit({ rankedPicks, filedPicks });
+      clearRankedEdits();
+      clearFileEdits();
+      clearStep();
       setSubmitted(true);
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : 'Unable to save your picks.');
@@ -253,7 +264,7 @@ function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmi
                   awayTeamID={matchup[0]}
                   homeTeamID={matchup[1]}
                   value={winner}
-                  onChange={(v) => updateWinner(setRankedDrafts, gameId, v)}
+                  onChange={(v) => updateWinner(rankedDrafts, setRankedEdits, gameId, v)}
                 />
               </Paper>
             ))}
@@ -268,7 +279,16 @@ function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmi
 
       {step === 2 && (
         <Stack>
-          <RankTeams matchups={rankedDrafts} value={rankedDrafts} onChange={handleRankOrderChange} />
+          <Suspense fallback={<Loader aria-label="Loading pick ranking" />}>
+            <RankTeams
+              key={rankedDrafts
+                .map(({ gameId, winner }) => `${gameId}:${winner}`)
+                .sort()
+                .join(',')}
+              drafts={rankedDrafts}
+              onChange={handleRankOrderChange}
+            />
+          </Suspense>
           <Group justify="space-between">
             <Button variant="default" onClick={() => setRequestedStep(1)}>
               Back
@@ -291,7 +311,7 @@ function RegularSeasonPicksFormInner({ lineup, inactive, onSubmit, existingSubmi
                     awayTeamID={matchup[0]}
                     homeTeamID={matchup[1]}
                     value={winner}
-                    onChange={(v) => updateWinner(setFiledDrafts, gameId, v)}
+                    onChange={(v) => updateWinner(filedDrafts, setFileEdits, gameId, v)}
                   />
                 </Paper>
               ))}

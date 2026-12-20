@@ -2,7 +2,7 @@ import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { Resource } from 'sst';
 
 import { withAuth } from '../../utils/auth/cognito-auth';
-import { getWeekMeta, getWeekGames } from '../../db/schedules/schedules';
+import { getWeekSchedule } from '../../db/schedules/schedules';
 import { getGamesByWeek } from '../../db/espn/reads';
 import type { User } from '@/types/users';
 import { json, parsePathParams } from '../../utils/http';
@@ -21,20 +21,13 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
   const schedulesTable = Resource.SchedulesTable.name;
   const espnTable = Resource.EspnGames.name;
 
-  const meta = await getWeekMeta(schedulesTable, year, seasonType, week);
-  if (!meta) {
+  const schedule = await getWeekSchedule(schedulesTable, year, seasonType, week);
+  if (!schedule || (!user.isAdmin && !schedule.meta.is_published)) {
     return json(404, { error: 'Week not found' });
   }
 
-  if (!user.isAdmin && !meta.is_published) {
-    return json(404, { error: 'Week not found' });
-  }
-
-  const [scheduleGames, espnGames] = await Promise.all([
-    getWeekGames(schedulesTable, year, seasonType, week),
-    getGamesByWeek(espnTable, year, seasonType, week),
-  ]);
-
+  const { meta, games: scheduleGames } = schedule;
+  const espnGames = await getGamesByWeek(espnTable, year, seasonType, week);
   const espnByGameId = new Map<string, EspnGameRecord>(espnGames.map((g) => [g.game_id, g]));
 
   const games = scheduleGames.map((g: ScheduleGameRecord) => ({

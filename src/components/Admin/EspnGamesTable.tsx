@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSessionStorage } from '@mantine/hooks';
 import { useSearchParams } from 'react-router-dom';
 
 import { Box, Chip, Typography } from '@mui/material';
@@ -6,7 +7,7 @@ import type { GridColDef, GridColumnVisibilityModel, GridRowSelectionModel } fro
 import { Alert, Badge, Button, Group, Select, TextInput } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 
-import { getEspnGames, type EspnGamesFilter } from '@/app/API/espnFunctions';
+import { espnGamesQuery, type EspnGamesFilter } from '@/app/API/espnFunctions';
 import type { EspnGameRecord } from '@/types/espn';
 import GenericTable from '@/components/shared/GenericTable';
 
@@ -158,10 +159,14 @@ export default function EspnGamesTable() {
     return { year: CURRENT_YEAR, seasonType: '2', week: undefined };
   });
 
-  // Input controls always mirror committed on mount.
-  const [yearInput, setYearInput] = useState(committed.year);
-  const [seasonTypeInput, setSeasonTypeInput] = useState(committed.seasonType ?? '');
-  const [weekInput, setWeekInput] = useState(committed.week ?? '');
+  const [filterDraft, setFilterDraft, clearFilterDraft] = useSessionStorage<Partial<EspnGamesFilter> | null>({
+    key: `espn-filter-draft:${committed.year}:${committed.seasonType ?? ''}:${committed.week ?? ''}`,
+    defaultValue: null,
+    getInitialValueInEffect: false,
+  });
+  const yearInput = filterDraft?.year ?? committed.year;
+  const seasonTypeInput = filterDraft?.seasonType ?? committed.seasonType ?? '';
+  const weekInput = filterDraft?.week ?? committed.week ?? '';
   const [resetPageKey, setResetPageKey] = useState(0);
   const [rowSelectionModel, setRowSelectionModel] = useState<GridRowSelectionModel>(() => ({
     type: 'include',
@@ -195,6 +200,7 @@ export default function EspnGamesTable() {
     //   URL        → synced by the useEffect that watches committed
     //   localStorage → written here so all four match immediately
     persistFilter(year, seasonType, week);
+    clearFilterDraft();
     setCommitted({ year, seasonType: seasonType || undefined, week: week || undefined });
     setResetPageKey((k) => k + 1);
   }
@@ -205,8 +211,7 @@ export default function EspnGamesTable() {
     isError,
     error,
   } = useQuery({
-    queryKey: ['espnGames', committed],
-    queryFn: () => getEspnGames(committed),
+    ...espnGamesQuery(committed),
     enabled: Boolean(committed.year),
   });
 
@@ -460,7 +465,7 @@ export default function EspnGamesTable() {
         label="Year"
         size="xs"
         value={yearInput}
-        onChange={(e) => setYearInput(e.currentTarget.value)}
+        onChange={(e) => setFilterDraft({ ...filterDraft, year: e.currentTarget.value })}
         style={{ width: 80 }}
       />
       <Select
@@ -468,7 +473,7 @@ export default function EspnGamesTable() {
         size="xs"
         data={SEASON_TYPE_OPTIONS}
         value={seasonTypeInput}
-        onChange={(v) => setSeasonTypeInput(v ?? '')}
+        onChange={(v) => setFilterDraft({ ...filterDraft, seasonType: v ?? '' })}
         style={{ width: 160 }}
         clearable={false}
       />
@@ -477,7 +482,7 @@ export default function EspnGamesTable() {
         placeholder="e.g. 1"
         size="xs"
         value={weekInput}
-        onChange={(e) => setWeekInput(e.currentTarget.value)}
+        onChange={(e) => setFilterDraft({ ...filterDraft, week: e.currentTarget.value })}
         style={{ width: 80 }}
       />
       <Button size="xs" onClick={handleLoad} loading={isLoading} style={{ marginBottom: 1 }}>

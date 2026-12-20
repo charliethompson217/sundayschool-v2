@@ -7,11 +7,14 @@ import {
   useGridApiRef,
   type GridColDef,
   type GridColumnVisibilityModel,
+  type GridFilterModel,
   type GridPaginationModel,
+  type GridSortModel,
   type GridRowId,
   type GridRowSelectionModel,
 } from '@mui/x-data-grid';
 import { Checkbox, Group, Paper, Stack, Text, Title, useComputedColorScheme } from '@mantine/core';
+import { useLocalStorage, useSessionStorage } from '@mantine/hooks';
 import { IconGripVertical } from '@tabler/icons-react';
 
 // ── localStorage helpers ──────────────────────────────────────────────────────
@@ -449,17 +452,29 @@ export default function GenericTable<TRow extends object>({
 
   // ── Pagination ──────────────────────────────────────────────────────────────
 
-  const [paginationModel, setPaginationModel] = useState<GridPaginationModel>({
-    page: 0,
-    pageSize: defaultPageSize,
+  const [paginationModel, setPaginationModel] = useLocalStorage<GridPaginationModel>({
+    key: `table-pagination:${tableId}`,
+    defaultValue: { page: 0, pageSize: defaultPageSize },
+    getInitialValueInEffect: false,
   });
+  const [sortModel, setSortModel] = useLocalStorage<GridSortModel>({
+    key: `table-sort:${tableId}`,
+    defaultValue: initialSort ? [initialSort] : [],
+    getInitialValueInEffect: false,
+  });
+  const [filterModel, setFilterModel] = useSessionStorage<GridFilterModel>({
+    key: `table-filter:${tableId}`,
+    defaultValue: { items: [] },
+    getInitialValueInEffect: false,
+  });
+  const previousResetKeyRef = useRef(resetPageKey);
 
   useEffect(() => {
-    if (resetPageKey !== undefined) {
-      // eslint-disable-next-line @eslint-react/hooks-extra/no-direct-set-state-in-use-effect
-      setPaginationModel((m) => ({ ...m, page: 0 }));
+    if (previousResetKeyRef.current !== resetPageKey) {
+      previousResetKeyRef.current = resetPageKey;
+      setPaginationModel((model) => ({ ...model, page: 0 }));
     }
-  }, [resetPageKey]);
+  }, [resetPageKey, setPaginationModel]);
 
   // ── Column visibility ───────────────────────────────────────────────────────
 
@@ -629,16 +644,19 @@ export default function GenericTable<TRow extends object>({
               rowHeight={rowHeight}
               columnHeaderHeight={columnHeaderHeight}
               pageSizeOptions={pageSizeOptions}
-              paginationModel={paginationModel}
-              onPaginationModelChange={setPaginationModel}
+              paginationModel={loading ? { ...paginationModel, page: 0 } : paginationModel}
+              onPaginationModelChange={(model) => {
+                if (!loading) setPaginationModel(model);
+              }}
+              sortModel={sortModel}
+              onSortModelChange={setSortModel}
+              filterModel={filterModel}
+              onFilterModelChange={setFilterModel}
               columnVisibilityModel={columnVisibilityModel}
               onColumnVisibilityModelChange={handleColumnVisibilityChange}
               onColumnOrderChange={handleNativeColumnOrderChange}
               rowSelectionModel={rowSelectionModel}
               onRowSelectionModelChange={onRowSelectionModelChange}
-              initialState={{
-                sorting: initialSort ? { sortModel: [initialSort] } : undefined,
-              }}
               slotProps={{
                 toolbar: {
                   showQuickFilter: true,

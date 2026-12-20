@@ -3,21 +3,21 @@ import { Alert, Button, CopyButton, Group, Loader, PasswordInput, Stack, Switch,
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { SignupSettingsSchema, type SignupSettings } from '@/types/signup';
-import { getSignupSettings, saveSignupSettings } from '@/app/API/adminFunctions';
-
-const settingsKey = ['admin-signup-settings'];
+import { saveSignupSettings, signupSettingsQuery } from '@/app/API/adminFunctions';
+import { keys } from '@/app/API/queryKeys';
 
 export default function Settings() {
   const queryClient = useQueryClient();
-  const settings = useQuery({ queryKey: settingsKey, queryFn: getSignupSettings, gcTime: 0 });
+  const settings = useQuery(signupSettingsQuery);
   const [draft, setDraft] = useState<SignupSettings | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: saveSignupSettings,
-    onSuccess: (saved) => {
-      queryClient.setQueryData(settingsKey, saved);
+    onSuccess: async (saved) => {
+      await queryClient.cancelQueries({ queryKey: keys.signupSettings });
+      queryClient.setQueryData(keys.signupSettings, saved);
       setDraft(null);
-      void queryClient.invalidateQueries({ queryKey: ['signup-status'] });
+      void queryClient.invalidateQueries({ queryKey: keys.signupStatus });
     },
   });
 

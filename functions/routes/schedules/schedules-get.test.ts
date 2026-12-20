@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks (hoisted before imports) ───────────────────────────────────────────
 
-const { mockUser, mockGetWeekMeta, mockGetWeekGames, mockGetGamesByWeek } = vi.hoisted(() => ({
+const { mockUser, mockGetWeekSchedule, mockGetGamesByWeek } = vi.hoisted(() => ({
   mockUser: {
     id: 'user-1',
     email: 'admin@test.com',
@@ -19,8 +19,7 @@ const { mockUser, mockGetWeekMeta, mockGetWeekGames, mockGetGamesByWeek } = vi.h
     isVerified: true,
     isPlayer: false,
   },
-  mockGetWeekMeta: vi.fn(),
-  mockGetWeekGames: vi.fn(),
+  mockGetWeekSchedule: vi.fn(),
   mockGetGamesByWeek: vi.fn(),
 }));
 
@@ -40,8 +39,7 @@ vi.mock('../../utils/auth/cognito-auth', () => ({
 }));
 
 vi.mock('../../db/schedules/schedules', () => ({
-  getWeekMeta: mockGetWeekMeta,
-  getWeekGames: mockGetWeekGames,
+  getWeekSchedule: mockGetWeekSchedule,
 }));
 
 vi.mock('../../db/espn/reads', () => ({
@@ -125,8 +123,7 @@ function body(res: APIGatewayProxyStructuredResultV2) {
 
 describe('schedules-get handler', () => {
   beforeEach(() => {
-    mockGetWeekMeta.mockResolvedValue(publishedMeta);
-    mockGetWeekGames.mockResolvedValue([scheduleGame]);
+    mockGetWeekSchedule.mockResolvedValue({ meta: publishedMeta, games: [scheduleGame] });
     mockGetGamesByWeek.mockResolvedValue([espnGame]);
   });
 
@@ -141,16 +138,17 @@ describe('schedules-get handler', () => {
   });
 
   it('returns 404 when the week META does not exist', async () => {
-    mockGetWeekMeta.mockResolvedValue(null);
+    mockGetWeekSchedule.mockResolvedValue(null);
     const res = await invoke(makeEvent({ year: '2024', seasonType: '2', week: '99' }));
     expect(res.statusCode).toBe(404);
   });
 
   it('returns 404 for non-admin users trying to view an unpublished week', async () => {
     mockUser.isAdmin = false;
-    mockGetWeekMeta.mockResolvedValue({ ...publishedMeta, is_published: false });
+    mockGetWeekSchedule.mockResolvedValue({ meta: { ...publishedMeta, is_published: false }, games: [scheduleGame] });
     const res = await invoke(makeEvent({ year: '2024', seasonType: '2', week: '1' }));
     expect(res.statusCode).toBe(404);
+    expect(mockGetGamesByWeek).not.toHaveBeenCalled();
   });
 
   it('returns 200 with meta and enriched games for an admin', async () => {
@@ -176,9 +174,9 @@ describe('schedules-get handler', () => {
     expect(res.statusCode).toBe(200);
   });
 
-  it('queries both tables in parallel', async () => {
+  it('loads the lineup and metadata together before enriching with ESPN data', async () => {
     await invoke(makeEvent({ year: '2024', seasonType: '2', week: '1' }));
-    expect(mockGetWeekGames).toHaveBeenCalledWith('test-schedules', '2024', '2', '1');
+    expect(mockGetWeekSchedule).toHaveBeenCalledExactlyOnceWith('test-schedules', '2024', '2', '1');
     expect(mockGetGamesByWeek).toHaveBeenCalledWith('test-espn', '2024', '2', '1');
   });
 });

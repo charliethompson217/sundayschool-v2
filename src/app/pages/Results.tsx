@@ -2,7 +2,8 @@ import { Group, Loader, Select, Stack, Tabs, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
 
-import { getPlayoffResults, getResultsWeeks, getSeasonLeaderboard, getWeekResults } from '@/app/API/scoreFunctions';
+import { publishedSchedulesQuery } from '@/app/API/scheduleFunctions';
+import { weeklyResultsQuery, seasonLeaderboardQuery, playoffResultsQuery } from '@/app/API/scoreFunctions';
 import { SeasonLeaderboard, WeeklyLeaderboard } from '@/components/results/Leaderboards';
 import { PlayoffResults } from '@/components/results/PlayoffResults';
 import RegularSeasonWeeklyPicks from '@/components/results/RegularSeasonWeeklyPicks';
@@ -22,11 +23,7 @@ export default function ResultsRoute() {
   const seasonTab = tab === 'season-leaderboard';
   const weeklyTab = !seasonTab && !playoffTab;
 
-  const schedule = useQuery({
-    queryKey: ['publishedSchedules'],
-    queryFn: getResultsWeeks,
-    refetchInterval: 60_000,
-  });
+  const schedule = useQuery(publishedSchedulesQuery);
   const now = Date.now();
   const availableWeeks = (schedule.data ?? [])
     .filter((week) => week.kind === 'regular' && Date.parse(week.submission_closes_at) <= now)
@@ -40,22 +37,19 @@ export default function ResultsRoute() {
   const week = yearWeeks.find((option) => option.week === params.get('week')) ?? yearWeeks.at(-1);
 
   const weekly = useQuery({
-    queryKey: ['weeklyResults', year, week?.week],
-    queryFn: () => getWeekResults(week!.year, week!.week),
+    ...weeklyResultsQuery(year ?? '', week?.week ?? ''),
     enabled: weeklyTab && week !== undefined,
     refetchInterval: 60_000,
   });
   const season = useQuery({
-    queryKey: ['seasonLeaderboard', year],
-    queryFn: () => getSeasonLeaderboard(year),
+    ...seasonLeaderboardQuery(year ?? ''),
     enabled: seasonTab && yearWeeks.length > 0,
     refetchInterval: 60_000,
   });
   const playoffs = useQuery({
-    queryKey: ['playoffResults', year],
-    queryFn: () => getPlayoffResults(year),
+    ...playoffResultsQuery(year ?? ''),
     enabled: playoffTab && year !== undefined,
-    refetchInterval: 60_000,
+    refetchInterval: ({ state }) => (state.data?.status === 'final' ? false : 60_000),
   });
 
   function changeTab(value: string | null) {

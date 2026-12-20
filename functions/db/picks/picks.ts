@@ -1,7 +1,7 @@
 import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 
-import { buildWeekPk, getDocClient } from '../client';
+import { buildSeasonPrefix, buildWeekPk, getDocClient, queryAll, queryByYear } from '../client';
 import { buildUserKey } from '../users/users';
 import {
   PicksRecordSchema,
@@ -141,7 +141,7 @@ export async function getUserSeasonPicks(
       ExpressionAttributeNames: { '#pk': 'pk', '#sk': 'sk' },
       ExpressionAttributeValues: {
         ':pk': buildPicksPk(userId),
-        ':prefix': `SEASON#${year}#TYPE#${seasonType}`,
+        ':prefix': buildSeasonPrefix(year, seasonType),
       },
     }),
   );
@@ -155,17 +155,18 @@ export async function getAllUsersWeekPicks(
   seasonType: string,
   week: string,
 ): Promise<PicksRecord[]> {
-  const result = await getDocClient().send(
-    new QueryCommand({
-      TableName: tableName,
-      IndexName: 'gsi1',
-      KeyConditionExpression: 'gsi1pk = :gsi1pk',
-      ExpressionAttributeValues: {
-        ':gsi1pk': buildPicksGsi1pk(year, seasonType, week),
-      },
-    }),
-  );
-  return (result.Items ?? []).map((item) => PicksRecordSchema.parse(item));
+  const items = await queryAll({
+    TableName: tableName,
+    IndexName: 'gsi1',
+    KeyConditionExpression: 'gsi1pk = :gsi1pk',
+    ExpressionAttributeValues: { ':gsi1pk': buildPicksGsi1pk(year, seasonType, week) },
+  });
+  return items.map((item) => PicksRecordSchema.parse(item));
+}
+
+export async function getAllUsersSeasonPicks(tableName: string, year: string, seasonType: string) {
+  const items = await queryByYear(tableName, year, 'sk', seasonType);
+  return items.map((item) => PicksRecordSchema.parse(item));
 }
 
 // ── Write operations ──────────────────────────────────────────────────────────

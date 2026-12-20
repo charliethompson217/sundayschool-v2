@@ -657,13 +657,12 @@ describe('listAllWeekMetas', () => {
     expect(mockSend).toHaveBeenCalledTimes(2);
   });
 
-  it('filters by sk = META', async () => {
+  it('scans the sparse index for week metadata', async () => {
     mockSend.mockResolvedValueOnce({ Items: [], LastEvaluatedKey: undefined });
     await listAllWeekMetas(TABLE);
     const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
-    expect(cmd.input.FilterExpression).toContain('sk');
-    const values = cmd.input.ExpressionAttributeValues as Record<string, string>;
-    expect(Object.values(values)).toContain('META');
+    expect(cmd.input.IndexName).toBe('gsi1');
+    expect(cmd.input.FilterExpression).toBeUndefined();
   });
 
   it('passes ExclusiveStartKey on subsequent pages', async () => {

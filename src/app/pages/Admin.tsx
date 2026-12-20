@@ -1,13 +1,19 @@
-import { Stack, Tabs, Title } from '@mantine/core';
+import { lazy, Suspense } from 'react';
+import { Loader, Stack, Tabs, Title } from '@mantine/core';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
-import UserTable from '@/components/Admin/UserTable';
 import Overview from '@/components/Admin/Overview';
-import Schedule from '@/components/Admin/Schedule';
-import Picks from '@/components/Admin/Picks';
 import Results from '@/components/Admin/Results';
-import Settings from '@/components/Admin/Settings';
-import EspnGamesTable from '@/components/Admin/EspnGamesTable';
+
+const UserTable = lazy(() => import('@/components/Admin/UserTable'));
+
+const Schedule = lazy(() => import('@/components/Admin/Schedule'));
+
+const Picks = lazy(() => import('@/components/Admin/Picks'));
+
+const Settings = lazy(() => import('@/components/Admin/Settings'));
+
+const EspnGamesTable = lazy(() => import('@/components/Admin/EspnGamesTable'));
 
 const VALID_TABS = ['overview', 'users', 'schedule', 'picks', 'results', 'espn', 'settings'] as const;
 type AdminTab = (typeof VALID_TABS)[number];
@@ -51,27 +57,29 @@ export default function AdminRoute() {
           <Tabs.Tab value="settings">Settings</Tabs.Tab>
         </Tabs.List>
 
-        <Tabs.Panel value="overview" pt="md">
-          {activeTab === 'overview' && <Overview />}
-        </Tabs.Panel>
-        <Tabs.Panel value="users" pt="md">
-          {activeTab === 'users' && <UserTable />}
-        </Tabs.Panel>
-        <Tabs.Panel value="schedule" pt="md">
-          {activeTab === 'schedule' && <Schedule />}
-        </Tabs.Panel>
-        <Tabs.Panel value="picks" pt="md">
-          {activeTab === 'picks' && <Picks />}
-        </Tabs.Panel>
-        <Tabs.Panel value="results" pt="md">
-          {activeTab === 'results' && <Results />}
-        </Tabs.Panel>
-        <Tabs.Panel value="espn" pt="md">
-          {activeTab === 'espn' && <EspnGamesTable />}
-        </Tabs.Panel>
-        <Tabs.Panel value="settings" pt="md">
-          {activeTab === 'settings' && <Settings />}
-        </Tabs.Panel>
+        <Suspense fallback={<Loader mt="md" aria-label="Loading admin tab" />}>
+          <Tabs.Panel value="overview" pt="md">
+            {activeTab === 'overview' && <Overview />}
+          </Tabs.Panel>
+          <Tabs.Panel value="users" pt="md">
+            {activeTab === 'users' && <UserTable />}
+          </Tabs.Panel>
+          <Tabs.Panel value="schedule" pt="md">
+            {activeTab === 'schedule' && <Schedule />}
+          </Tabs.Panel>
+          <Tabs.Panel value="picks" pt="md">
+            {activeTab === 'picks' && <Picks />}
+          </Tabs.Panel>
+          <Tabs.Panel value="results" pt="md">
+            {activeTab === 'results' && <Results />}
+          </Tabs.Panel>
+          <Tabs.Panel value="espn" pt="md">
+            {activeTab === 'espn' && <EspnGamesTable />}
+          </Tabs.Panel>
+          <Tabs.Panel value="settings" pt="md">
+            {activeTab === 'settings' && <Settings />}
+          </Tabs.Panel>
+        </Suspense>
       </Tabs>
     </Stack>
   );

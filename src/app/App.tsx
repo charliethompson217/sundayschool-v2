@@ -1,3 +1,5 @@
+import { Suspense } from 'react';
+import { Loader } from '@mantine/core';
 import { Routes, Route, Outlet } from 'react-router-dom';
 import { Navbar } from './nav/Navbar';
 import { routes } from './pages/index.tsx';
@@ -15,7 +17,9 @@ export default function App() {
               index={path === '/'}
               element={
                 <AuthWrapper requiresAuth={requiresAuth} requiresAdmin={requiresAdmin}>
-                  <Element />
+                  <Suspense fallback={<Loader aria-label="Loading page" />}>
+                    <Element />
+                  </Suspense>
                 </AuthWrapper>
               }
             />

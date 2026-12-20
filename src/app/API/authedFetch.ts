@@ -14,7 +14,7 @@ export async function authedFetch(path: string, init?: RequestInit): Promise<Res
   return fetch(`${API_URL}${path}`, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...(init?.body && { 'Content-Type': 'application/json' }),
       ...init?.headers,
       Authorization: `Bearer ${token}`,
     },

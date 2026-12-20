@@ -15,7 +15,8 @@ import {
 import { IconCheck, IconClock, IconCoin, IconTrophy, IconX } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 
-import { getAdminWeekSubmissions, getScheduleWeekDetail, getUsers } from '@/app/API/adminFunctions';
+import { usersQuery, adminSubmissionsQuery } from '@/app/API/adminFunctions';
+import { weekDetailQuery } from '@/app/API/scheduleFunctions';
 import getLogo from '@/assets/logo-map';
 import PeriodPicker from '@/components/shared/PeriodPicker';
 import { getWeekLabel } from '@/components/shared/scheduleDisplay';
@@ -144,7 +145,7 @@ function RegularPicksCard({
             <Box style={{ overflowX: 'auto' }}>
               <Group gap={4} wrap="nowrap">
                 {rankedPicks.map((pick, i) => (
-                  <TeamCell key={i} teamId={pick.winner} rank={n - i} />
+                  <TeamCell key={pick.gameId} teamId={pick.winner} rank={n - i} />
                 ))}
               </Group>
             </Box>
@@ -159,8 +160,8 @@ function RegularPicksCard({
             </Text>
             <Box style={{ overflowX: 'auto' }}>
               <Group gap={4} wrap="nowrap">
-                {filedPicks.map((pick, i) => (
-                  <TeamCell key={i} teamId={pick.winner} />
+                {filedPicks.map((pick) => (
+                  <TeamCell key={pick.gameId} teamId={pick.winner} />
                 ))}
               </Group>
             </Box>
@@ -322,14 +323,10 @@ export default function Picks() {
     weeks[0]
   )?.week;
 
-  const { data: users = [] } = useQuery({
-    queryKey: ['adminUsers'],
-    queryFn: getUsers,
-  });
+  const { data: users = [] } = useQuery(usersQuery);
 
   const { data: weekDetail } = useQuery({
-    queryKey: ['scheduleWeekDetail', year, seasonType, selectedWeek],
-    queryFn: () => getScheduleWeekDetail(year, seasonType, selectedWeek!),
+    ...weekDetailQuery(year, seasonType, selectedWeek ?? ''),
     enabled: selectedWeek !== undefined && isPlayoff,
   });
 
@@ -351,8 +348,7 @@ export default function Picks() {
     isLoading: isLoadingSubmissions,
     isError: isSubmissionsError,
   } = useQuery({
-    queryKey: ['adminSubmissions', year, seasonType, selectedWeek],
-    queryFn: () => getAdminWeekSubmissions(year, seasonType, selectedWeek!),
+    ...adminSubmissionsQuery(year, seasonType, selectedWeek ?? ''),
     enabled: selectedWeek !== undefined,
   });
 
@@ -406,8 +402,8 @@ export default function Picks() {
       {/* Loading skeletons */}
       {selectedWeek && isLoadingSubmissions && (
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-          {Array.from({ length: 6 }).map((_, i) => (
-            <Skeleton key={i} height={130} radius="md" />
+          {Array.from({ length: 6 }, (_, index) => `player-${index}`).map((key) => (
+            <Skeleton key={key} height={130} radius="md" />
           ))}
         </SimpleGrid>
       )}

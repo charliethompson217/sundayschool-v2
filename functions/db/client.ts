@@ -1,5 +1,5 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from '@aws-sdk/lib-dynamodb';
 
 // ── Client singleton (reused across Lambda invocations) ──────────────────────
 
@@ -20,5 +20,41 @@ export function getDocClient(): DynamoDBDocumentClient {
 // and the SchedulesTable — both partition their data by season/type/week.
 
 export function buildWeekPk(year: string, seasonType: string, week: string): string {
-  return `SEASON#${year}#TYPE#${seasonType}#WEEK#${week}`;
+  return `${buildSeasonPrefix(year, seasonType)}${week}`;
+}
+
+export function buildSeasonPrefix(year: string, seasonType: string): string {
+  return `SEASON#${year}#TYPE#${seasonType}#WEEK#`;
+}
+
+export function queryByYear(tableName: string, year: string, sortKey: 'pk' | 'sk', seasonType?: string) {
+  const input: QueryCommandInput = {
+    TableName: tableName,
+    IndexName: 'byYear',
+    KeyConditionExpression: seasonType ? '#year = :year AND begins_with(#period, :prefix)' : '#year = :year',
+    ExpressionAttributeNames: { '#year': 'year', ...(seasonType && { '#period': sortKey }) },
+    ExpressionAttributeValues: { ':year': year, ...(seasonType && { ':prefix': buildSeasonPrefix(year, seasonType) }) },
+  };
+  return queryAll(input);
+}
+
+export async function queryAll(input: QueryCommandInput) {
+  const items: Record<string, unknown>[] = [];
+  let lastKey: QueryCommandInput['ExclusiveStartKey'];
+  do {
+    const result = await getDocClient().send(new QueryCommand({ ...input, ExclusiveStartKey: lastKey }));
+    items.push(...(result.Items ?? []));
+    lastKey = result.LastEvaluatedKey;
+  } while (lastKey);
+  return items;
+}
+
+export function groupByWeek<T extends { week: string }>(items: readonly T[]): Map<string, T[]> {
+  const weeks = new Map<string, T[]>();
+  for (const item of items) {
+    const list = weeks.get(item.week);
+    if (list) list.push(item);
+    else weeks.set(item.week, [item]);
+  }
+  return weeks;
 }

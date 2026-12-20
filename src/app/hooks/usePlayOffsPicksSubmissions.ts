@@ -5,7 +5,7 @@ import { usePicksSubmissions } from './usePicksSubmissions';
 
 export function usePlayOffsPicksSubmissions(year: number) {
   return usePicksSubmissions<PlayOffsPicksSubmission>({
-    queryKey: 'playOffsPicksSubmissions',
+    seasonType: '3',
     year,
     getFn: getPlayOffsPicksSubmissions,
     submitFn: submitPlayOffsPicks,

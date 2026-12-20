@@ -1,111 +1,115 @@
-import React, { useCallback, useState, useEffect } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { signIn, signUp, signOut, confirmSignUp, resendSignUpCode, getCurrentUser } from 'aws-amplify/auth';
 
-import { AuthContext } from './AuthContext';
-import type { SignUpAttributes } from './AuthContext';
-import type { User } from '@/types/users';
+import { AuthContext, type SignUpAttributes } from './AuthContext';
+import { keys } from '@/app/API/queryKeys';
 import { getMe } from '@/app/API/userFunctions';
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const client = useQueryClient();
+  const profile = useQuery({
+    queryKey: keys.profile,
+    queryFn: async ({ signal }) => {
+      const account = await getCurrentUser().catch(() => null);
+      return account ? getMe(signal) : null;
+    },
+    staleTime: 30_000,
+  });
+  const user = profile.data ?? null;
 
-  /**
-   * Verify there is an active Cognito session, then fetch the full user
-   * profile from DynamoDB. Admin/role fields always come from the backend —
-   * never from Cognito attributes or JWT claims.
-   */
-  const checkUser = useCallback(async () => {
-    try {
-      await getCurrentUser();
-      const fullUser = await getMe();
-      setUser(fullUser);
-      setIsAuthenticated(true);
-      return null;
-    } catch (error) {
-      setUser(null);
-      setIsAuthenticated(false);
-      return error instanceof Error ? error : new Error('Could not load your account. Try signing in again.');
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void checkUser();
-  }, [checkUser]);
-
-  const refreshUser = useCallback(async () => {
-    try {
-      const fullUser = await getMe();
-      setUser((current) => (current?.id === fullUser.id ? fullUser : current));
-    } catch {
-      // Keep the current profile during a failed background refresh.
-    }
-  }, []);
-
-  const signInFunc = async (email: string, password: string) => {
-    const result = await signIn({ username: email, password });
-    if (result.isSignedIn) {
-      const error = await checkUser();
-      if (error) {
-        await signOut();
-        throw error;
+  const login = useMutation({
+    mutationFn: async ({ email, password }: { email: string; password: string }) => {
+      const result = await signIn({ username: email, password });
+      if (result.isSignedIn) {
+        try {
+          await client.cancelQueries({ queryKey: keys.profile });
+          await client.fetchQuery({ queryKey: keys.profile, queryFn: ({ signal }) => getMe(signal), staleTime: 0 });
+        } catch (error) {
+          await signOut();
+          client.setQueryData(keys.profile, null);
+          throw error;
+        }
       }
-    }
-    return result;
-  };
+      return result;
+    },
+    gcTime: 0,
+  });
 
-  /**
-   * Register a new Cognito user.
-   *
-   * given_name, family_name, and preferred_username are standard Cognito
-   * attributes that the PostConfirmation trigger reads to populate DynamoDB.
-   * The user record is NOT created here — it is created on the backend after
-   * the user confirms their email, ensuring isVerified is always accurate.
-   */
-  const signUpFunc = async (email: string, password: string, attributes: SignUpAttributes) => {
-    return signUp({
-      username: email,
-      password,
-      options: {
-        userAttributes: {
-          email,
-          given_name: attributes.firstName,
-          family_name: attributes.lastName,
-          preferred_username: attributes.username,
+  const register = useMutation({
+    mutationFn: ({ email, password, attributes }: { email: string; password: string; attributes: SignUpAttributes }) =>
+      signUp({
+        username: email,
+        password,
+        options: {
+          userAttributes: {
+            email,
+            given_name: attributes.firstName,
+            family_name: attributes.lastName,
+            preferred_username: attributes.username,
+          },
+          validationData: {
+            ...(attributes.setupCode ? { setupCode: attributes.setupCode } : {}),
+            ...(attributes.inviteCode ? { inviteCode: attributes.inviteCode } : {}),
+          },
         },
-        validationData: {
-          ...(attributes.setupCode ? { setupCode: attributes.setupCode } : {}),
-          ...(attributes.inviteCode ? { inviteCode: attributes.inviteCode } : {}),
-        },
-      },
-    });
-  };
+      }),
+    onError: () => void client.invalidateQueries({ queryKey: keys.signupStatus }),
+    gcTime: 0,
+  });
 
-  const signOutFunc = async () => {
-    await signOut();
-    setUser(null);
-    setIsAuthenticated(false);
-  };
+  const confirm = useMutation({
+    mutationFn: ({ email, code }: { email: string; code: string }) =>
+      confirmSignUp({ username: email, confirmationCode: code }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: keys.signupStatus });
+      void client.invalidateQueries({ queryKey: keys.users });
+    },
+    gcTime: 0,
+  });
 
-  const confirmSignUpFunc = async (email: string, code: string) => {
-    return confirmSignUp({ username: email, confirmationCode: code });
-  };
+  const resend = useMutation({ mutationFn: (email: string) => resendSignUpCode({ username: email }), gcTime: 0 });
+
+  const logout = useMutation({
+    mutationFn: async () => {
+      await signOut();
+      await client.cancelQueries();
+      client.setQueryData(keys.profile, null);
+      client.removeQueries({
+        predicate: ({ queryKey }) => queryKey[0] !== keys.profile[0] && queryKey[0] !== keys.signupStatus[0],
+      });
+      client.getMutationCache().clear();
+    },
+  });
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        isAuthenticated,
-        isLoading,
-        refreshUser,
-        signIn: signInFunc,
-        signUp: signUpFunc,
-        signOut: signOutFunc,
-        confirmSignUp: confirmSignUpFunc,
-        resendSignUpCode: (email) => resendSignUpCode({ username: email }),
+        isAuthenticated: user !== null,
+        isLoading: profile.isPending,
+        signIn: async (email, password) => {
+          try {
+            return await login.mutateAsync({ email, password });
+          } finally {
+            login.reset();
+          }
+        },
+        signUp: async (email, password, attributes) => {
+          try {
+            return await register.mutateAsync({ email, password, attributes });
+          } finally {
+            register.reset();
+          }
+        },
+        signOut: logout.mutateAsync,
+        confirmSignUp: async (email, code) => {
+          try {
+            return await confirm.mutateAsync({ email, code });
+          } finally {
+            confirm.reset();
+          }
+        },
+        resendSignUpCode: resend.mutateAsync,
       }}
     >
       {children}

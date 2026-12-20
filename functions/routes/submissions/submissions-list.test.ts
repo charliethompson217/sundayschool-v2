@@ -134,7 +134,7 @@ describe('submissions-list handler', () => {
 
   it('calls getUserSeasonPicks with the correct table name and path params', async () => {
     await invoke({ year: '2024', seasonType: '2' });
-    expect(mockGetUserSeasonPicks).toHaveBeenCalledWith('test-picks', 'user-1', '2024', '2');
+    expect(mockGetUserSeasonPicks).toHaveBeenCalledWith('test-picks', 'user-1', '2024', '2', true);
   });
 
   it('uses the authenticated user id for the lookup', async () => {

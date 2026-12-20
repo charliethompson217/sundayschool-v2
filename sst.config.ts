@@ -67,11 +67,13 @@ export default $config({
       fields: {
         pk: 'string',
         sk: 'string',
+        year: 'string',
         gsi1pk: 'string',
         gsi1sk: 'string',
       },
       primaryIndex: { hashKey: 'pk', rangeKey: 'sk' },
       globalIndexes: {
+        byYear: { hashKey: 'year', rangeKey: 'pk' },
         gsi1: { hashKey: 'gsi1pk', rangeKey: 'gsi1sk' },
       },
     });
@@ -96,11 +98,13 @@ export default $config({
       fields: {
         pk: 'string',
         sk: 'string',
+        year: 'string',
         gsi1pk: 'string',
         gsi1sk: 'string',
       },
       primaryIndex: { hashKey: 'pk', rangeKey: 'sk' },
       globalIndexes: {
+        byYear: { hashKey: 'year', rangeKey: 'pk' },
         gsi1: { hashKey: 'gsi1pk', rangeKey: 'gsi1sk' },
       },
     });
@@ -120,11 +124,13 @@ export default $config({
       fields: {
         pk: 'string',
         sk: 'string',
+        year: 'string',
         gsi1pk: 'string',
         gsi1sk: 'string',
       },
       primaryIndex: { hashKey: 'pk', rangeKey: 'sk' },
       globalIndexes: {
+        byYear: { hashKey: 'year', rangeKey: 'sk' },
         gsi1: { hashKey: 'gsi1pk', rangeKey: 'gsi1sk' },
       },
     });
