@@ -7,8 +7,21 @@ import {
   type WeekUpdateBody,
 } from '@/types/schedules';
 import type { PicksRecord } from '@/types/submissions';
+import { SignupSettingsSchema, type SignupSettings } from '@/types/signup';
 
 import { authedFetch } from './authedFetch';
+
+export async function getSignupSettings(): Promise<SignupSettings> {
+  const res = await authedFetch('/admin/signup-settings', { cache: 'no-store' });
+  if (!res.ok) throw new Error('Could not load signup settings.');
+  return SignupSettingsSchema.parse(await res.json());
+}
+
+export async function saveSignupSettings(settings: SignupSettings): Promise<SignupSettings> {
+  const res = await authedFetch('/admin/signup-settings', { method: 'PUT', body: JSON.stringify(settings) });
+  if (!res.ok) throw new Error('Could not save signup settings.');
+  return SignupSettingsSchema.parse(await res.json());
+}
 
 export async function getUsers(): Promise<User[]> {
   const res = await authedFetch('/admin/users');

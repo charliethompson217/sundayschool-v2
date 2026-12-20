@@ -9,7 +9,8 @@ import { authedFetch } from './authedFetch';
 export async function getMe(): Promise<User> {
   const res = await authedFetch('/me');
   if (!res.ok) {
-    throw new Error(`GET /me failed: ${res.status}`);
+    const body = await res.json().catch(() => ({}));
+    throw new Error((body as { error?: string }).error ?? 'Could not load your account. Try signing in again.');
   }
   const data = await res.json();
   return UserSchema.parse(data.user);

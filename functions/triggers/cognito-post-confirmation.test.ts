@@ -14,8 +14,9 @@ vi.mock('sst', () => ({
   },
 }));
 
-vi.mock('../db/users/users', () => ({
-  getUserByEmail: mockGetUserByEmail,
+vi.mock('../db/users/users', () => ({ getUserByEmail: mockGetUserByEmail }));
+vi.mock('../db/users/signup', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../db/users/signup')>()),
   createUser: mockCreateUser,
 }));
 

@@ -12,10 +12,11 @@ export AWS_PROFILE=sundayschool
 export AWS_REGION=us-east-2
 ```
 
-For a new stage, set the webhook secret when prompted. Use the same value when configuring the ESPN monitor.
+For a new stage, set the webhook secret and choose a setup code. Use the webhook secret when configuring the ESPN monitor. Keep the setup code private and use 12–128 letters, numbers, hyphens, or underscores.
 
 ```bash
 npx sst secret set EspnWebhookSecret --stage pool-dev
+npx sst secret set SignupSetupCode --stage pool-dev
 ```
 
 ```bash
@@ -24,7 +25,7 @@ npm run dev -- --stage pool-dev --mode=mono
 
 Open the URL printed by Vite, usually `http://localhost:5173`. SST provisions the stage's AWS resources, forwards Lambda requests to your machine, and provides the Cognito IDs and API URLs to Vite. Keep SST running while using the dev stage. If startup fails, add `--print-logs` to the dev command or check `.sst/log/sst.log`.
 
-Create an account in the app and confirm its email to submit picks and view results. To grant Admin access on a new stage, an AWS operator can set the Boolean `isAdmin` to `true` on that user's record in the stage's `UsersTable`.
+On a new stage, open the setup screen, enter the stage setup code, and confirm your email. The first account to complete setup becomes the system admin. Signup stays closed until an admin opens it.
 
 ## Load ESPN games
 
@@ -62,6 +63,14 @@ The backfill also accepts an inclusive range such as `2023-2025`. Run `python ES
 
 ## Run the pool
 
+### Invite players
+
+Open **Admin → Settings**, enter an invite code, turn on **Allow new signups**, and save. Copy the code to share it directly or copy the invite link to send by email. The link supplies the invite code automatically. Players who visit the signup form directly can enter the code themselves.
+
+Save a new code to replace the previous one for future signup requests. Turn off **Allow new signups** to close registration while existing accounts can still sign in. Anyone who already started an approved signup can finish registering once signup reopens.
+
+To open signup to anyone, leave **Allow new signups** on and turn off **Require an invite code**. The saved code is available when you turn the requirement back on.
+
 ### Regular season
 
 1. Open **Admin → Schedule**, select the season and week, and review the draft created from ESPN data.
@@ -98,6 +107,7 @@ Set the secret for the deployment stage and deploy with SST. This example uses `
 
 ```bash
 npx sst secret set EspnWebhookSecret --stage pool-prod
+npx sst secret set SignupSetupCode --stage pool-prod
 npm run deploy -- --stage pool-prod
 ```
 

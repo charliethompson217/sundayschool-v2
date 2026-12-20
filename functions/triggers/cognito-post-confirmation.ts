@@ -1,7 +1,8 @@
 import type { PostConfirmationTriggerEvent } from 'aws-lambda';
 import { Resource } from 'sst';
 
-import { createUser, getUserByEmail } from '../db/users/users';
+import { createUser, signupProfile, SignupUnavailableError } from '../db/users/signup';
+import { getUserByEmail } from '../db/users/users';
 
 /**
  * Cognito PostConfirmation trigger.
@@ -30,22 +31,17 @@ export async function handler(event: PostConfirmationTriggerEvent): Promise<Post
 
   const tableName = Resource.UsersTable.name;
 
-  // Standard Cognito attributes passed from the frontend during signUp.
-  // We fall back gracefully so a missing attribute never blocks Cognito.
-  const firstName = attrs.given_name?.trim() || '';
-  const lastName = attrs.family_name?.trim() || '';
-  const username = attrs.preferred_username?.trim() || email.split('@')[0];
-
   try {
     // Repeated confirmations keep the existing profile.
     const existing = await getUserByEmail(tableName, email);
     if (existing) return event;
-    const user = await createUser(tableName, { email, username, firstName, lastName });
+    const user = await createUser(tableName, signupProfile(email, attrs));
     console.info('PostConfirmation: user created', { id: user.id, email });
   } catch (err) {
-    // Log but do NOT re-throw — a DynamoDB failure must not block Cognito from
-    // completing the sign-up flow. The /me endpoint has a safety-net upsert.
-    console.error('PostConfirmation: failed to create user', { email, error: String(err) });
+    // Email confirmation can finish independently. Sign-in can retry an approved signup.
+    if (!(err instanceof SignupUnavailableError)) {
+      console.error('PostConfirmation: failed to create user', { email, error: String(err) });
+    }
   }
 
   return event;

@@ -1,5 +1,5 @@
 import React, { useCallback, useState, useEffect } from 'react';
-import { signIn, signUp, signOut, confirmSignUp, getCurrentUser } from 'aws-amplify/auth';
+import { signIn, signUp, signOut, confirmSignUp, resendSignUpCode, getCurrentUser } from 'aws-amplify/auth';
 
 import { AuthContext } from './AuthContext';
 import type { SignUpAttributes } from './AuthContext';
@@ -22,9 +22,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const fullUser = await getMe();
       setUser(fullUser);
       setIsAuthenticated(true);
-    } catch {
+      return null;
+    } catch (error) {
       setUser(null);
       setIsAuthenticated(false);
+      return error instanceof Error ? error : new Error('Could not load your account. Try signing in again.');
     } finally {
       setIsLoading(false);
     }
@@ -45,7 +47,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInFunc = async (email: string, password: string) => {
     const result = await signIn({ username: email, password });
-    await checkUser();
+    if (result.isSignedIn) {
+      const error = await checkUser();
+      if (error) {
+        await signOut();
+        throw error;
+      }
+    }
     return result;
   };
 
@@ -67,6 +75,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           given_name: attributes.firstName,
           family_name: attributes.lastName,
           preferred_username: attributes.username,
+        },
+        validationData: {
+          ...(attributes.setupCode ? { setupCode: attributes.setupCode } : {}),
+          ...(attributes.inviteCode ? { inviteCode: attributes.inviteCode } : {}),
         },
       },
     });
@@ -93,6 +105,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signUp: signUpFunc,
         signOut: signOutFunc,
         confirmSignUp: confirmSignUpFunc,
+        resendSignUpCode: (email) => resendSignUpCode({ username: email }),
       }}
     >
       {children}

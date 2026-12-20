@@ -23,12 +23,14 @@ vi.mock('aws-jwt-verify', () => ({
   },
 }));
 
-vi.mock('../../db/users/users', () => ({
-  getUserByEmail: mockGetUserByEmail,
+vi.mock('../../db/users/users', () => ({ getUserByEmail: mockGetUserByEmail }));
+vi.mock('../../db/users/signup', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/users/signup')>()),
   createUser: mockCreateUser,
 }));
 
 import { extractBearerToken, withAuth } from './cognito-auth';
+import { SignupUnavailableError } from '../../db/users/signup';
 
 const mockUser = {
   id: 'u1',
@@ -134,7 +136,7 @@ describe('withAuth', () => {
     expect(res.statusCode).toBe(403);
   });
 
-  it('creates a user via safety-net when no DB record exists', async () => {
+  it('retries approved profile creation when no DB record exists', async () => {
     mockVerify.mockResolvedValueOnce({
       email: 'new@test.com',
       email_verified: true,
@@ -166,6 +168,16 @@ describe('withAuth', () => {
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
     const res = (await handler(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
     expect(res.statusCode).toBe(403);
+  });
+
+  it('denies an authenticated Cognito account whose signup was never approved', async () => {
+    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: true });
+    mockGetUserByEmail.mockResolvedValueOnce(null);
+    mockCreateUser.mockRejectedValueOnce(new SignupUnavailableError('This account has no approved signup.'));
+    const inner = vi.fn();
+    const response = (await withAuth(inner)(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
+    expect(response.statusCode).toBe(403);
+    expect(inner).not.toHaveBeenCalled();
   });
 
   it('does not look up or create a profile for an unverified email', async () => {

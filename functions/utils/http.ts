@@ -1,10 +1,14 @@
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import type { z } from 'zod';
 
-export function json(statusCode: number, body: Record<string, unknown>): APIGatewayProxyResultV2 {
+export function json(
+  statusCode: number,
+  body: Record<string, unknown>,
+  headers?: Record<string, string>,
+): APIGatewayProxyResultV2 {
   return {
     statusCode,
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...headers },
     body: JSON.stringify(body),
   };
 }

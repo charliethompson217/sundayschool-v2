@@ -13,6 +13,7 @@ export default $config({
     // ── Secrets ──────────────────────────────────────────────────────────────
 
     const espnWebhookSecret = new sst.Secret('EspnWebhookSecret');
+    const signupSetupCode = new sst.Secret('SignupSetupCode', 'disabled');
 
     // ── DynamoDB: Users ──────────────────────────────────────────────────────
     //
@@ -35,13 +36,18 @@ export default $config({
 
     // ── Cognito ──────────────────────────────────────────────────────────────
     //
-    // PostConfirmation trigger fires after email verification and creates the
+    // PreSignUp enforces the signup policy and PostConfirmation creates the
     // DynamoDB user record with an immutable UUID. Admin status is managed
     // entirely in DynamoDB — no Cognito groups are used for authorization.
 
     const userPool = new sst.aws.CognitoUserPool('UserPool', {
       usernames: ['email'],
       triggers: {
+        preSignUp: {
+          handler: 'functions/triggers/cognito-pre-signup.handler',
+          link: [usersTable],
+          environment: { SIGNUP_SETUP_CODE: signupSetupCode.value },
+        },
         postConfirmation: {
           handler: 'functions/triggers/cognito-post-confirmation.handler',
           link: [usersTable],
@@ -134,7 +140,7 @@ export default $config({
 
     // ── User API (Cognito JWT authenticated) ─────────────────────────────────
     //
-    // Every route uses the withAuth HOC which verifies the Cognito ID token,
+    // Authenticated routes use withAuth, which verifies the Cognito ID token,
     // looks up the user by email in DynamoDB, and passes the full user record
     // to the handler. Admin/role checks are performed against DynamoDB fields.
 
@@ -146,6 +152,11 @@ export default $config({
       },
     });
 
+    userApi.route('GET /signup/status', {
+      handler: 'functions/routes/users/signup-status.handler',
+      link: [usersTable],
+    });
+
     userApi.route('GET /me', {
       handler: 'functions/routes/users/user-me.handler',
       link: [usersTable, userPool, client],
@@ -153,6 +164,16 @@ export default $config({
 
     userApi.route('GET /admin/users', {
       handler: 'functions/routes/admin/users-get.handler',
+      link: [usersTable, userPool, client],
+    });
+
+    userApi.route('GET /admin/signup-settings', {
+      handler: 'functions/routes/admin/signup-settings.get',
+      link: [usersTable, userPool, client],
+    });
+
+    userApi.route('PUT /admin/signup-settings', {
+      handler: 'functions/routes/admin/signup-settings.update',
       link: [usersTable, userPool, client],
     });
 

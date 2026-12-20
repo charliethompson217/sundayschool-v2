@@ -2,7 +2,8 @@ import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda';
 import { Resource } from 'sst';
 
-import { getUserByEmail, createUser } from '../../db/users/users';
+import { createUser, signupProfile, SignupUnavailableError } from '../../db/users/signup';
+import { getUserByEmail } from '../../db/users/users';
 import type { User } from '@/types/users';
 import { json } from '../http';
 
@@ -45,8 +46,7 @@ export function extractBearerToken(authHeader: string | undefined): string | nul
 //   5. Inject user into handler; short-circuit with 401/403 on any failure
 //
 // Safety net: if the PostConfirmation trigger failed and no user record exists,
-// we attempt to create one here so a transient DynamoDB error can't permanently
-// lock a user out.
+// we retry profile creation using the same signup approval.
 
 export type AuthedHandler = (event: APIGatewayProxyEventV2, user: User) => Promise<APIGatewayProxyResultV2>;
 
@@ -75,20 +75,11 @@ export function withAuth(handler: AuthedHandler) {
     // Safety-net: PostConfirmation trigger may have failed on initial sign-up.
     if (!user) {
       try {
-        const givenName = (cognitoAttrs['given_name'] as string | undefined)?.trim() ?? '';
-        const familyName = (cognitoAttrs['family_name'] as string | undefined)?.trim() ?? '';
-        const preferredUsername =
-          (cognitoAttrs['preferred_username'] as string | undefined)?.trim() || email.split('@')[0];
-
-        user = await createUser(tableName, {
-          email,
-          username: preferredUsername,
-          firstName: givenName,
-          lastName: familyName,
-        });
+        user = await createUser(tableName, signupProfile(email, cognitoAttrs));
 
         console.warn('cognito-auth: created missing user record via safety-net', { email });
       } catch (err) {
+        if (err instanceof SignupUnavailableError) return json(403, { error: err.message });
         console.error('cognito-auth: safety-net user creation failed', { email, error: String(err) });
         return json(403, { error: 'User account not found' });
       }

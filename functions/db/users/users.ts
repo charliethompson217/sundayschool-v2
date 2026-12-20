@@ -1,10 +1,8 @@
-import { GetCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { randomUUID } from 'node:crypto';
-import { setTimeout as delay } from 'node:timers/promises';
-import { ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
+import { GetCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 
 import { getDocClient } from '../client';
-import { UserSchema, type User, type CreateUserParams } from '@/types/users';
+import { UserSchema, type User } from '@/types/users';
 
 // ── Key builders ──────────────────────────────────────────────────────────────
 
@@ -12,80 +10,16 @@ export function buildUserKey(id: string) {
   return { pk: `USER#${id}`, sk: '#META' };
 }
 
-function emailGsiPk(email: string): string {
-  return `EMAIL#${email.toLowerCase()}`;
+export function buildEmailKey(email: string) {
+  return { pk: `EMAIL#${email.toLowerCase()}`, sk: '#LOOKUP' };
 }
-
-const bootstrapKey = { pk: 'SYSTEM', sk: 'FIRST_USER' };
 
 // ── Operations ────────────────────────────────────────────────────────────────
 
-export async function createUser(tableName: string, params: CreateUserParams): Promise<User> {
-  const now = new Date().toISOString();
-  const id = randomUUID();
-  const email = params.email.toLowerCase();
-  const emailKey = { pk: emailGsiPk(email), sk: '#LOOKUP' };
-
-  for (let attempt = 0; ; attempt++) {
-    const bootstrap = await getDocClient().send(
-      new GetCommand({ TableName: tableName, Key: bootstrapKey, ConsistentRead: true }),
-    );
-    // A table that already has users predates the bootstrap record. Reserve it without granting either role.
-    const isFirstUser = !bootstrap.Item && (await getAllUsers(tableName)).length === 0;
-    const user: User = {
-      id,
-      email,
-      username: params.username,
-      firstName: params.firstName,
-      lastName: params.lastName,
-      phone: params.phone ?? null,
-      createdAt: now,
-      updatedAt: now,
-      isAdmin: isFirstUser,
-      isSystemAdmin: isFirstUser,
-      isActive: true,
-      isVerified: true,
-      isPlayer: true,
-    };
-
-    // Claim the email and bootstrap record in the same write as the user. A concurrent confirmation or
-    // sign-in retry can neither create a duplicate profile nor grant both roles to a second account.
-    const items = [
-      { ...buildUserKey(id), gsi1pk: emailKey.pk, gsi1sk: emailKey.pk, ...user },
-      { ...emailKey, userId: id },
-      ...(bootstrap.Item ? [] : [bootstrapKey]),
-    ];
-
-    try {
-      await getDocClient().send(
-        new TransactWriteCommand({
-          TransactItems: items.map((Item) => ({
-            Put: { TableName: tableName, Item, ConditionExpression: 'attribute_not_exists(pk)' },
-          })),
-        }),
-      );
-      return user;
-    } catch (error) {
-      if (
-        !(error instanceof TransactionCanceledException) ||
-        !error.CancellationReasons?.some(
-          ({ Code }) => Code === 'ConditionalCheckFailed' || Code === 'TransactionConflict',
-        )
-      ) {
-        throw error;
-      }
-      const existing = await getUserByEmail(tableName, email);
-      if (existing) return existing;
-      if (attempt >= 2) throw error;
-      await delay(25 * (attempt + 1));
-    }
-  }
-}
-
 export async function getUserByEmail(tableName: string, email: string): Promise<User | null> {
-  const gsi1pk = emailGsiPk(email);
+  const emailKey = buildEmailKey(email);
   const lookup = await getDocClient().send(
-    new GetCommand({ TableName: tableName, Key: { pk: gsi1pk, sk: '#LOOKUP' }, ConsistentRead: true }),
+    new GetCommand({ TableName: tableName, Key: emailKey, ConsistentRead: true }),
   );
   if (typeof lookup.Item?.userId === 'string') return getUserById(tableName, lookup.Item.userId);
 
@@ -95,7 +29,7 @@ export async function getUserByEmail(tableName: string, email: string): Promise<
       TableName: tableName,
       IndexName: 'gsi1',
       KeyConditionExpression: 'gsi1pk = :gsi1pk',
-      ExpressionAttributeValues: { ':gsi1pk': gsi1pk },
+      ExpressionAttributeValues: { ':gsi1pk': emailKey.pk },
       Limit: 1,
     }),
   );

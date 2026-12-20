@@ -1,5 +1,5 @@
 import { createContext } from 'react';
-import type { ConfirmSignUpOutput, SignInOutput, SignUpOutput } from 'aws-amplify/auth';
+import type { ConfirmSignUpOutput, ResendSignUpCodeOutput, SignInOutput, SignUpOutput } from 'aws-amplify/auth';
 
 import type { User } from '@/types/users';
 
@@ -9,6 +9,8 @@ export interface SignUpAttributes {
   firstName: string;
   lastName: string;
   username: string;
+  setupCode?: string;
+  inviteCode?: string;
 }
 
 export interface AuthContextType {
@@ -20,6 +22,7 @@ export interface AuthContextType {
   signUp: (email: string, password: string, attributes: SignUpAttributes) => Promise<SignUpOutput>;
   signOut: () => Promise<void>;
   confirmSignUp: (email: string, code: string) => Promise<ConfirmSignUpOutput>;
+  resendSignUpCode: (email: string) => Promise<ResendSignUpCodeOutput>;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);

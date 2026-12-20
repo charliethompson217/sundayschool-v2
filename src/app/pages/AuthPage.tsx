@@ -1,181 +1,292 @@
-import { useState } from 'react';
-import { Tabs, TextInput, PasswordInput, Button, Anchor, Text } from '@mantine/core';
-import { useAuth } from '../context/auth/useAuth.ts';
-import { Navigate } from 'react-router-dom';
+import { useState, type FormEvent } from 'react';
+import { Alert, Anchor, Button, Loader, PasswordInput, Stack, Tabs, Text, TextInput, Title } from '@mantine/core';
+import { useQuery } from '@tanstack/react-query';
+import { Navigate, useSearchParams } from 'react-router-dom';
+
+import { InviteCodeSchema } from '@/types/signup';
+import { getSignupStatus } from '../API/signupFunctions';
+import { useAuth } from '../context/auth/useAuth';
 
 export default function AuthPage() {
-  const { isAuthenticated, signIn, signUp, confirmSignUp } = useAuth();
+  const { isAuthenticated, signIn, signUp, confirmSignUp, resendSignUpCode } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const signupStatus = useQuery({ queryKey: ['signup-status'], queryFn: getSignupStatus, enabled: !isAuthenticated });
+  const mode = signupStatus.data?.mode;
+  const inviteFromLink = params.get('invite')?.trim() || '';
 
-  const [activeTab, setActiveTab] = useState<string | null>('signin');
-
-  // Shared
+  const [tab, setTab] = useState<string | null>(null);
+  const activeTab = tab ?? (inviteFromLink || mode === 'setup' ? 'signup' : 'signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
-
-  // Sign-up only
+  const [notice, setNotice] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [username, setUsername] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showConfirmation, setShowConfirmation] = useState(false);
+  const [signupCode, setSignupCode] = useState('');
+  const [confirmationEmail, setConfirmationEmail] = useState('');
   const [confirmationCode, setConfirmationCode] = useState('');
 
-  if (isAuthenticated) {
-    return <Navigate to="/" replace />;
+  if (isAuthenticated) return <Navigate to="/" replace />;
+
+  function changeTab(value: string | null) {
+    setTab(value);
+    setError(null);
+    setNotice(null);
   }
 
-  const handleSignIn = async () => {
-    setError(null);
-    try {
-      await signIn(email, password);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed. Please try again.');
-    }
-  };
+  function beginConfirmation(address: string) {
+    setConfirmationEmail(address);
+    setConfirmationCode('');
+    changeTab('signup');
+  }
 
-  const handleSignUp = async () => {
+  function removeInvite() {
+    const next = new URLSearchParams(params);
+    next.delete('invite');
+    setParams(next, { replace: true });
+  }
+
+  async function submit(action: () => Promise<void>, fallbackError: string) {
     setError(null);
-    if (!firstName.trim() || !lastName.trim() || !username.trim()) {
-      setError('First name, last name, and username are required.');
-      return;
-    }
-    if (!password || !confirmPassword) {
-      setError('Enter and confirm your password.');
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError('Passwords do not match.');
-      return;
-    }
+    setNotice(null);
+    setSubmitting(true);
     try {
-      await signUp(email, password, {
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        username: username.trim(),
-      });
+      await action();
+    } catch (err) {
+      const message = err instanceof Error ? err.message.replace(/^PreSignUp failed with error /, '') : fallbackError;
+      setError(message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleSignIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submit(async () => {
+      const address = email.trim();
+      const result = await signIn(address, password);
+      if (result.nextStep.signInStep === 'CONFIRM_SIGN_UP') beginConfirmation(address);
+    }, 'Sign-in failed. Try again.');
+  }
+
+  function handleSignUp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!mode || mode === 'closed') return;
+    void submit(async () => {
+      if (!firstName.trim() || !lastName.trim() || !username.trim()) {
+        throw new Error('First name, last name, and username are required.');
+      }
+      if (password !== confirmPassword) throw new Error('Passwords do not match.');
+      let submittedCode: string | undefined;
+      if (mode === 'setup' || mode === 'invite') {
+        const code = InviteCodeSchema.safeParse(mode === 'invite' && inviteFromLink ? inviteFromLink : signupCode);
+        if (!code.success) {
+          throw new Error(mode === 'setup' ? 'Enter the setup code for this stage.' : 'Enter a valid invite code.');
+        }
+        submittedCode = code.data;
+      }
+
+      const address = email.trim();
+      try {
+        await signUp(address, password, {
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          username: username.trim(),
+          setupCode: mode === 'setup' ? submittedCode : undefined,
+          inviteCode: mode === 'invite' ? submittedCode : undefined,
+        });
+      } catch (err) {
+        void signupStatus.refetch();
+        throw err;
+      }
+      setPassword('');
       setConfirmPassword('');
-      setShowConfirmation(true);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Sign-up failed. Please try again.');
-    }
-  };
+      setSignupCode('');
+      beginConfirmation(address);
+      if (inviteFromLink) removeInvite();
+    }, 'Signup failed. Try again.');
+  }
 
-  const handleConfirmSignUp = async () => {
-    setError(null);
-    try {
-      await confirmSignUp(email, confirmationCode);
-      setShowConfirmation(false);
-      setActiveTab('signin');
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Confirmation failed. Please try again.');
-    }
-  };
+  function handleConfirmSignUp(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submit(async () => {
+      await confirmSignUp(confirmationEmail, confirmationCode.trim());
+      setEmail(confirmationEmail);
+      setConfirmationEmail('');
+      setConfirmationCode('');
+      setPassword('');
+      changeTab('signin');
+      setNotice('Email confirmed.');
+      void signupStatus.refetch();
+    }, 'Confirmation failed. Try again.');
+  }
+
+  function handleResend() {
+    void submit(async () => {
+      await resendSignUpCode(confirmationEmail);
+      setNotice('A new confirmation code was sent.');
+    }, 'Could not resend the confirmation code. Try again.');
+  }
 
   return (
-    <div style={{ maxWidth: 400, margin: 'auto', padding: '2rem' }}>
-      <Tabs value={activeTab} onChange={setActiveTab}>
+    <div style={{ maxWidth: 440, margin: 'auto', padding: '2rem' }}>
+      <Tabs value={activeTab} onChange={changeTab}>
         <Tabs.List grow>
-          <Tabs.Tab value="signin">Sign In</Tabs.Tab>
-          <Tabs.Tab value="signup">Sign Up</Tabs.Tab>
+          <Tabs.Tab value="signin" disabled={submitting}>
+            Sign In
+          </Tabs.Tab>
+          <Tabs.Tab value="signup" disabled={submitting}>
+            {mode === 'setup' ? 'Setup' : 'Sign Up'}
+          </Tabs.Tab>
         </Tabs.List>
 
-        <Tabs.Panel value="signin" pt="xs">
-          <TextInput label="Email" value={email} onChange={(e) => setEmail(e.currentTarget.value)} required />
-          <PasswordInput
-            label="Password"
-            value={password}
-            onChange={(e) => setPassword(e.currentTarget.value)}
-            required
-            mt="md"
-          />
-          {error && (
-            <Text c="red" mt="sm">
-              {error}
-            </Text>
-          )}
-          <Button fullWidth mt="md" onClick={handleSignIn}>
-            Sign In
-          </Button>
-          <Anchor component="button" type="button" onClick={() => setActiveTab('signup')} mt="sm">
-            Don&apos;t have an account? Sign Up
-          </Anchor>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="signup" pt="xs">
-          {!showConfirmation ? (
-            <>
-              <TextInput
-                label="First Name"
-                value={firstName}
-                onChange={(e) => setFirstName(e.currentTarget.value)}
-                required
-              />
-              <TextInput
-                label="Last Name"
-                value={lastName}
-                onChange={(e) => setLastName(e.currentTarget.value)}
-                required
-                mt="md"
-              />
-              <TextInput
-                label="Username"
-                value={username}
-                onChange={(e) => setUsername(e.currentTarget.value)}
-                required
-                mt="md"
-              />
+        <Tabs.Panel value="signin" pt="md">
+          <form onSubmit={handleSignIn}>
+            <Stack>
               <TextInput
                 label="Email"
+                type="email"
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.currentTarget.value)}
                 required
-                mt="md"
               />
               <PasswordInput
                 label="Password"
-                autoComplete="new-password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.currentTarget.value)}
                 required
-                mt="md"
               />
-              <PasswordInput
-                label="Confirm Password"
-                autoComplete="new-password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.currentTarget.value)}
-                required
-                mt="md"
-              />
-              {error && (
-                <Text c="red" mt="sm">
-                  {error}
-                </Text>
-              )}
-              <Button fullWidth mt="md" onClick={handleSignUp}>
-                Sign Up
+              {notice && <Alert color="green">{notice}</Alert>}
+              {error && activeTab === 'signin' && <Alert color="red">{error}</Alert>}
+              <Button type="submit" loading={submitting}>
+                Sign In
               </Button>
-            </>
+              {mode && mode !== 'closed' && (
+                <Anchor component="button" type="button" onClick={() => changeTab('signup')} disabled={submitting}>
+                  {mode === 'setup' ? 'Set up Sunday School' : 'Create an account'}
+                </Anchor>
+              )}
+            </Stack>
+          </form>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="signup" pt="md">
+          {confirmationEmail ? (
+            <form onSubmit={handleConfirmSignUp}>
+              <Stack>
+                <Text>Check {confirmationEmail} for your confirmation code.</Text>
+                <TextInput
+                  label="Confirmation Code"
+                  autoComplete="one-time-code"
+                  inputMode="numeric"
+                  value={confirmationCode}
+                  onChange={(e) => setConfirmationCode(e.currentTarget.value)}
+                  required
+                />
+                {notice && activeTab === 'signup' && <Alert color="green">{notice}</Alert>}
+                {error && activeTab === 'signup' && <Alert color="red">{error}</Alert>}
+                <Button type="submit" loading={submitting}>
+                  Confirm Email
+                </Button>
+                <Anchor component="button" type="button" onClick={handleResend} disabled={submitting}>
+                  Resend code
+                </Anchor>
+              </Stack>
+            </form>
+          ) : mode && mode !== 'closed' ? (
+            <form onSubmit={handleSignUp}>
+              <Stack>
+                {mode === 'setup' && <Title order={2}>Set up Sunday School</Title>}
+                {(mode === 'setup' || (mode === 'invite' && !inviteFromLink)) && (
+                  <PasswordInput
+                    label={mode === 'setup' ? 'Setup Code' : 'Invite Code'}
+                    description={
+                      mode === 'setup' ? 'Use the stage setup code to create the system admin account.' : null
+                    }
+                    autoComplete="off"
+                    value={signupCode}
+                    onChange={(e) => setSignupCode(e.currentTarget.value)}
+                    required
+                  />
+                )}
+                <TextInput
+                  label="First Name"
+                  autoComplete="given-name"
+                  value={firstName}
+                  onChange={(e) => setFirstName(e.currentTarget.value)}
+                  required
+                />
+                <TextInput
+                  label="Last Name"
+                  autoComplete="family-name"
+                  value={lastName}
+                  onChange={(e) => setLastName(e.currentTarget.value)}
+                  required
+                />
+                <TextInput
+                  label="Username"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.currentTarget.value)}
+                  required
+                />
+                <TextInput
+                  label="Email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.currentTarget.value)}
+                  required
+                />
+                <PasswordInput
+                  label="Password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.currentTarget.value)}
+                  required
+                />
+                <PasswordInput
+                  label="Confirm Password"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.currentTarget.value)}
+                  required
+                />
+                {error && activeTab === 'signup' && <Alert color="red">{error}</Alert>}
+                <Button type="submit" loading={submitting}>
+                  {mode === 'setup' ? 'Create System Admin' : 'Sign Up'}
+                </Button>
+                {mode === 'invite' && inviteFromLink && (
+                  <Anchor
+                    component="button"
+                    type="button"
+                    onClick={() => {
+                      changeTab('signup');
+                      removeInvite();
+                    }}
+                    disabled={submitting}
+                  >
+                    Use a different invite code
+                  </Anchor>
+                )}
+              </Stack>
+            </form>
+          ) : mode === 'closed' ? (
+            <Text>New signups are currently closed.</Text>
+          ) : signupStatus.isError ? (
+            <Stack>
+              <Alert color="red">Could not load signup status.</Alert>
+              <Button variant="default" onClick={() => void signupStatus.refetch()} loading={signupStatus.isFetching}>
+                Try again
+              </Button>
+            </Stack>
           ) : (
-            <>
-              <Text>Check your email for the confirmation code.</Text>
-              <TextInput
-                label="Confirmation Code"
-                value={confirmationCode}
-                onChange={(e) => setConfirmationCode(e.currentTarget.value)}
-                required
-                mt="md"
-              />
-              {error && (
-                <Text c="red" mt="sm">
-                  {error}
-                </Text>
-              )}
-              <Button fullWidth mt="md" onClick={handleConfirmSignUp}>
-                Confirm Email
-              </Button>
-            </>
+            <Loader size="sm" />
           )}
         </Tabs.Panel>
       </Tabs>
