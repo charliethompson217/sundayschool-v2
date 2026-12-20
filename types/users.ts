@@ -17,6 +17,8 @@ export const UserSchema = z.object({
   isPlayer: z.boolean().default(true),
 });
 export type User = z.infer<typeof UserSchema>;
+export const AccountSchema = UserSchema.extend({ cognitoSub: z.string().min(1).optional() });
+export type Account = z.infer<typeof AccountSchema>;
 
 export const CreateUserParamsSchema = UserSchema.pick({
   email: true,

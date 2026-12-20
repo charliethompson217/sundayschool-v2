@@ -1,5 +1,23 @@
 import { z } from 'zod';
 
+/** ESPN keys rows by kickoff. A reschedule can leave more than one row for the same game. */
+export function indexEspnGames(games: readonly EspnGameRecord[]) {
+  const byId = new Map<string, EspnGameRecord>();
+  for (const game of games) {
+    const previous = byId.get(game.game_id);
+    if (!previous) {
+      byId.set(game.game_id, game);
+      continue;
+    }
+    const newKickoff = Date.parse(game.start_time);
+    const oldKickoff = Date.parse(previous.start_time);
+    const earlier = Number.isFinite(newKickoff) && (!Number.isFinite(oldKickoff) || newKickoff < oldKickoff);
+    const details = previous.completed && !game.completed ? previous : game;
+    byId.set(game.game_id, { ...details, start_time: earlier ? game.start_time : previous.start_time });
+  }
+  return byId;
+}
+
 // ── Webhook / ingest payloads ─────────────────────────────────────────────────
 
 const GameIdentifiersSchema = z.object({

@@ -2,12 +2,12 @@ import type { APIGatewayProxyEventV2 } from 'aws-lambda';
 import { Resource } from 'sst';
 
 import { withAuth } from '../../utils/auth/cognito-auth';
-import { getWeekSchedule } from '../../db/schedules/schedules';
+import { buildGameItem, getWeekSchedule } from '../../db/schedules/schedules';
 import { getGamesByWeek } from '../../db/espn/reads';
 import type { User } from '@/types/users';
 import { json, parsePathParams } from '../../utils/http';
 import type { ScheduleGameRecord } from '@/types/schedules';
-import type { EspnGameRecord } from '@/types/espn';
+import { indexEspnGames } from '@/types/espn';
 
 // GET /schedules/{year}/{seasonType}/{week}
 //
@@ -28,7 +28,21 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
 
   const { meta, games: scheduleGames } = schedule;
   const espnGames = await getGamesByWeek(espnTable, year, seasonType, week);
-  const espnByGameId = new Map<string, EspnGameRecord>(espnGames.map((g) => [g.game_id, g]));
+  const espnByGameId = indexEspnGames(espnGames);
+  if (user.isAdmin && meta.is_published && meta.kind === 'regular') {
+    const configuredIds = new Set(scheduleGames.map(({ game_id }) => game_id));
+    for (const gameId of espnByGameId.keys()) {
+      if (!configuredIds.has(gameId)) {
+        scheduleGames.push(
+          buildGameItem(year, seasonType, week, {
+            game_id: gameId,
+            include_in_rank: false,
+            include_in_file: false,
+          }),
+        );
+      }
+    }
+  }
 
   const games = scheduleGames.map((g: ScheduleGameRecord) => ({
     ...g,

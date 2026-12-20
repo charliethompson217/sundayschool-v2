@@ -12,7 +12,7 @@ const { mockGetGameById, mockGetGamesByWeek, mockGetGamesBySeason, mockGetGamesB
 
 vi.mock('sst', () => ({
   Resource: {
-    EspnGames: { name: 'test-espn-games' },
+    EspnRead: { name: 'test-espn-games' },
   },
 }));
 

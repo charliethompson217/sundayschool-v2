@@ -1,12 +1,8 @@
-import { randomUUID } from 'node:crypto';
-
-import { TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-
-import type { EspnGameRecord } from '@/types/espn';
+import { indexEspnGames, type EspnGameRecord } from '@/types/espn';
 import { getPlayoffRoundNumber } from '@/types/playoff-schedule';
 import type { ScheduleGameRecord, WeekMetaRecord } from '@/types/schedules';
 import { MatchupSchema } from '@/types/teams';
-import { getDocClient } from '../client';
+import { saveWeekSchedule } from './schedules';
 
 export function configurePlayoffWeek(
   meta: WeekMetaRecord,
@@ -22,7 +18,6 @@ export function configurePlayoffWeek(
     allow_straight_bets: round !== null,
     allow_parlay: round === 1 || round === 2,
     parlay_leg_count: 4,
-    playoff_config_version: randomUUID(),
   };
   if (!meta.is_published) return { ok: true, meta: settings, games } as const;
   if (!round || espn.some((game) => game.week_text === 'Pro Bowl')) {
@@ -33,7 +28,7 @@ export function configurePlayoffWeek(
   if (wagerable.length !== expectedGames) {
     return { ok: false, error: `Mark all ${expectedGames} games as wagerable before publishing this round.` } as const;
   }
-  const byId = new Map(espn.map((game) => [game.game_id, game]));
+  const byId = indexEspnGames(espn);
   const closeTime = Date.parse(meta.submission_closes_at);
   if (meta.submission_opens_at && Date.parse(meta.submission_opens_at) >= closeTime) {
     return { ok: false, error: 'Betting must open before it closes.' } as const;
@@ -57,37 +52,4 @@ export function configurePlayoffWeek(
 }
 
 /** Publish the line and matchup together. Only the exact draft that was read may be replaced. */
-export async function savePlayoffWeek(
-  table: string,
-  meta: WeekMetaRecord,
-  games: readonly ScheduleGameRecord[],
-  previous: WeekMetaRecord | null,
-  previousGames: readonly ScheduleGameRecord[],
-) {
-  const version = previous?.playoff_config_version;
-  const gameKeys = new Set(games.map((game) => game.sk));
-  await getDocClient().send(
-    new TransactWriteCommand({
-      TransactItems: [
-        {
-          Put: {
-            TableName: table,
-            Item: meta,
-            ConditionExpression: previous
-              ? `is_published = :draft AND ${version ? 'playoff_config_version = :version' : 'attribute_not_exists(playoff_config_version)'}`
-              : 'attribute_not_exists(pk)',
-            ExpressionAttributeValues: previous
-              ? { ':draft': false, ...(version && { ':version': version }) }
-              : undefined,
-          },
-        },
-        ...games.map((game) => ({ Put: { TableName: table, Item: game } })),
-        ...previousGames
-          .filter((game) => !gameKeys.has(game.sk))
-          .map((game) => ({
-            Delete: { TableName: table, Key: { pk: game.pk, sk: game.sk } },
-          })),
-      ],
-    }),
-  );
-}
+export { saveWeekSchedule as savePlayoffWeek };

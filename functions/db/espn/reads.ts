@@ -29,11 +29,13 @@ export async function getGamesByWeek(
   year: string,
   seasonType: string,
   week: string,
+  consistentRead = false,
 ): Promise<EspnGameRecord[]> {
   const pk = buildWeekPk(year, seasonType, week);
   const result = await getDocClient().send(
     new QueryCommand({
       TableName: tableName,
+      ...(consistentRead && { ConsistentRead: true }),
       KeyConditionExpression: '#pk = :pk',
       ExpressionAttributeNames: { '#pk': 'pk' },
       ExpressionAttributeValues: { ':pk': pk },

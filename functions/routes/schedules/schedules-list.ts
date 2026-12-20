@@ -5,7 +5,7 @@ import { withAuth } from '../../utils/auth/cognito-auth';
 import { getSeasonScheduleGames, listAllWeekMetas, listSeasonWeekMetas } from '../../db/schedules/schedules';
 import { groupByWeek } from '../../db/client';
 import { getGamesBySeason } from '../../db/espn/reads';
-import { getRegularGameType } from '@/types/regular-season-schedule';
+import { getRegularSeasonGames } from '@/types/regular-season-schedule';
 import type { User } from '@/types/users';
 import { json } from '../../utils/http';
 import type { WeekMetaRecord } from '@/types/schedules';
@@ -42,14 +42,14 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
       getGamesBySeason(Resource.EspnGames.name, year, seasonType),
       getSeasonScheduleGames(tableName, year, seasonType),
     ]);
-    const upcoming = groupByWeek(games.filter((game) => Date.parse(game.start_time) > now));
-    const fileGames = groupByWeek(scheduled.filter((game) => getRegularGameType(game) === 'file'));
+    const espnByWeek = groupByWeek(games);
+    const scheduleByWeek = groupByWeek(scheduled);
     weeks = weeks.map((week) => {
-      const fileIds = new Set(fileGames.get(week.week)?.map((game) => game.game_id));
       const deadline = Math.max(
-        ...(upcoming.get(week.week) ?? [])
-          .filter((game) => fileIds.has(game.game_id))
-          .map((game) => Date.parse(game.start_time)),
+        ...getRegularSeasonGames(scheduleByWeek.get(week.week) ?? [], espnByWeek.get(week.week) ?? [])
+          .filter(({ gameType, winner }) => gameType === 'file' && winner === null)
+          .map(({ startsAt }) => Date.parse(startsAt ?? ''))
+          .filter((kickoff) => kickoff > now),
       );
       return Number.isFinite(deadline)
         ? { ...week, file_submission_closes_at: new Date(deadline).toISOString() }

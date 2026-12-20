@@ -4,7 +4,7 @@ import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { GetCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 import { InviteCodeSchema, SignupSettingsSchema, type SignupMode, type SignupSettings } from '@/types/signup';
-import type { CreateUserParams, User } from '@/types/users';
+import type { Account, CreateUserParams } from '@/types/users';
 import { getDocClient } from '../client';
 import { buildEmailKey, buildUserKey, getAllUsers, getUserByEmail } from './users';
 
@@ -142,7 +142,7 @@ export function signupProfile(email: string, attrs: Record<string, unknown>): Cr
   };
 }
 
-export async function createUser(tableName: string, params: CreateUserParams): Promise<User> {
+export async function createUser(tableName: string, params: CreateUserParams, cognitoSub: string): Promise<Account> {
   const now = new Date().toISOString();
   const id = randomUUID();
   const email = params.email.toLowerCase();
@@ -165,7 +165,7 @@ export async function createUser(tableName: string, params: CreateUserParams): P
     if (isFirstUser && status !== 'setup') throw new SignupUnavailableError('Initial setup is already complete.');
     if (!isFirstUser && status !== 'invite' && status !== 'open') throw new SignupUnavailableError(closedMessage);
 
-    const user: User = {
+    const user: Account = {
       ...params,
       id,
       email,
@@ -177,6 +177,7 @@ export async function createUser(tableName: string, params: CreateUserParams): P
       isActive: true,
       isVerified: true,
       isPlayer: true,
+      cognitoSub,
     };
 
     // Claim the email and consume the approval in the same write as the profile.

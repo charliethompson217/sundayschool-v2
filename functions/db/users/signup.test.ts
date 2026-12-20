@@ -138,13 +138,13 @@ describe('signup status and approval', () => {
 
 describe('confirmed profile creation', () => {
   it('requires an approval even on a fresh stage', async () => {
-    await expect(createUser(table, profile)).rejects.toThrow('no approved signup');
+    await expect(createUser(table, profile, 'test-subject')).rejects.toThrow('no approved signup');
     expect(transactions()).toHaveLength(0);
   });
 
   it('atomically grants the verified first user both admin roles and consumes the approval', async () => {
     mockSend.mockResolvedValueOnce({ Item: { signupMode: 'setup' } });
-    const user = await createUser(table, profile);
+    const user = await createUser(table, profile, 'test-subject');
     expect(user).toMatchObject({
       email: 'player@example.com',
       username: 'player',
@@ -161,7 +161,7 @@ describe('confirmed profile creation', () => {
     expect(read.input).toMatchObject({ Key: signupKey, ConsistentRead: true });
     expect(transactions()).toMatchObject([
       [
-        { Put: { Item: { pk: `USER#${user.id}`, sk: '#META', isSystemAdmin: true } } },
+        { Put: { Item: { pk: `USER#${user.id}`, sk: '#META', isSystemAdmin: true, cognitoSub: 'test-subject' } } },
         { Put: { Item: { pk: signupKey.pk, sk: '#LOOKUP', userId: user.id } } },
         { Delete: { Key: signupKey, ConditionExpression: 'signupMode = :mode' } },
         { Put: { Item: settingsKey, ConditionExpression: 'attribute_not_exists(pk)' } },
@@ -179,13 +179,13 @@ describe('confirmed profile creation', () => {
       .mockResolvedValueOnce({})
       .mockResolvedValueOnce({ Item: { signupMode: 'setup' } })
       .mockResolvedValueOnce({ Item: settingsKey });
-    await expect(createUser(table, profile)).rejects.toThrow('Initial setup is already complete');
+    await expect(createUser(table, profile, 'test-subject')).rejects.toThrow('Initial setup is already complete');
     expect(transactions()).toHaveLength(1);
   });
 
   it('creates invited accounts as members while signup stays enabled', async () => {
     mockSend.mockResolvedValueOnce({ Item: { signupMode: 'invite' } }).mockResolvedValueOnce({ Item: inviteSettings });
-    const user = await createUser(table, { ...profile, phone: '555-1234' });
+    const user = await createUser(table, { ...profile, phone: '555-1234' }, 'test-subject');
     expect(user).toMatchObject({ isAdmin: false, isSystemAdmin: false, phone: '555-1234' });
     expect(transactions()[0]?.[3]).toMatchObject({
       ConditionCheck: { Key: settingsKey, ConditionExpression: 'signupsEnabled = :enabled' },
@@ -196,7 +196,7 @@ describe('confirmed profile creation', () => {
     'creates approved open signups as members while registration is enabled',
     async (settings) => {
       mockSend.mockResolvedValueOnce({ Item: { signupMode: 'open' } }).mockResolvedValueOnce({ Item: settings });
-      const user = await createUser(table, profile);
+      const user = await createUser(table, profile, 'test-subject');
       expect(user).toMatchObject({ isAdmin: false, isSystemAdmin: false });
       expect(transactions()[0]?.[3]).toMatchObject({
         ConditionCheck: { Key: settingsKey, ConditionExpression: 'signupsEnabled = :enabled' },
@@ -206,7 +206,7 @@ describe('confirmed profile creation', () => {
 
   it.each(['open', 'invite'])('keeps a pending %s signup on hold while registration is closed', async (signupMode) => {
     mockSend.mockResolvedValueOnce({ Item: { signupMode } }).mockResolvedValueOnce({ Item: settingsKey });
-    await expect(createUser(table, profile)).rejects.toThrow('closed');
+    await expect(createUser(table, profile, 'test-subject')).rejects.toThrow('closed');
     expect(transactions()).toHaveLength(0);
   });
 
@@ -217,6 +217,6 @@ describe('confirmed profile creation', () => {
       .mockRejectedValueOnce(conditionFailed())
       .mockResolvedValueOnce({ Item: { userId: existingUser.id } })
       .mockResolvedValueOnce({ Item: existingUser });
-    await expect(createUser(table, profile)).resolves.toMatchObject({ id: existingUser.id });
+    await expect(createUser(table, profile, 'test-subject')).resolves.toMatchObject({ id: existingUser.id });
   });
 });

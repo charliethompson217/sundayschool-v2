@@ -85,7 +85,7 @@ export async function getPlayoffRoundGames(meta: WeekMetaRecord) {
   const { year, season_type, week } = meta;
   const [scheduled, espn] = await Promise.all([
     getWeekGames(Resource.SchedulesTable.name, year, season_type, week, true),
-    getGamesByWeek(Resource.EspnGames.name, year, season_type, week),
+    getGamesByWeek(Resource.EspnGames.name, year, season_type, week, true),
   ]);
   return getPlayoffGames(scheduled, espn);
 }
@@ -98,7 +98,7 @@ export async function getPublicRound(
 ) {
   const [games, records] = await Promise.all([
     getPlayoffRoundGames(meta),
-    getAllUsersWeekPicks(Resource.PicksTable.name, meta.year, meta.season_type, meta.week),
+    getAllUsersWeekPicks(Resource.PicksAccess.name, meta.year, meta.season_type, meta.week),
   ]);
   const started = new Set<string>();
   if (now >= getPlayoffDeadline(meta, games) + SUBMISSION_GRACE_PERIOD_MS) {
@@ -138,7 +138,7 @@ export async function getPlayoffBudget(
   const previous = rounds.filter(({ number }) => number < round);
   if (previous.length !== round - 1) return { status: 'previous-round' };
   const [records, games] = await Promise.all([
-    getUserSeasonPicks(Resource.PicksTable.name, playerId, meta.year, '3', true),
+    getUserSeasonPicks(Resource.PicksAccess.name, playerId, meta.year, '3', true),
     Promise.all(previous.map(({ meta }) => getPlayoffRoundGames(meta))),
   ]);
   const history = scorePlayoffs(

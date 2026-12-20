@@ -1,7 +1,7 @@
 import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import { GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 
-import { buildSeasonPrefix, buildWeekPk, getDocClient, queryAll, queryByYear } from '../client';
+import { buildSeasonPrefix, buildWeekPk, getDocClient, getSubmissionClient, queryAll, queryByYear } from '../client';
 import { buildUserKey } from '../users/users';
 import {
   PicksRecordSchema,
@@ -177,7 +177,8 @@ export async function saveUserPicks(
   usersTable: string,
   item: PicksRecord,
   previousSubmittedAt?: string,
-): Promise<'saved' | 'inactive' | 'conflict'> {
+  schedule?: { tableName: string; version?: string },
+): Promise<'saved' | 'inactive' | 'conflict' | 'schedule-changed'> {
   const put = { TableName: tableName, Item: item };
   const versionCheck =
     previousSubmittedAt === undefined
@@ -187,7 +188,7 @@ export async function saveUserPicks(
           ExpressionAttributeValues: { ':previous': previousSubmittedAt },
         };
   try {
-    await getDocClient().send(
+    await getSubmissionClient().send(
       new TransactWriteCommand({
         TransactItems: [
           {
@@ -199,14 +200,33 @@ export async function saveUserPicks(
             },
           },
           { Put: item.kind === 'regular' ? { ...put, ...versionCheck } : put },
+          ...(schedule
+            ? [
+                {
+                  ConditionCheck: {
+                    TableName: schedule.tableName,
+                    Key: { pk: item.sk, sk: 'META' },
+                    ConditionExpression:
+                      schedule.version === undefined
+                        ? 'is_published = :published AND attribute_not_exists(schedule_config_version)'
+                        : 'is_published = :published AND schedule_config_version = :version',
+                    ExpressionAttributeValues: {
+                      ':published': true,
+                      ...(schedule.version !== undefined && { ':version': schedule.version }),
+                    },
+                  },
+                },
+              ]
+            : []),
         ],
       }),
     );
     return 'saved';
   } catch (error) {
     if (error instanceof TransactionCanceledException) {
-      const [account, picks] = error.CancellationReasons ?? [];
+      const [account, picks, settings] = error.CancellationReasons ?? [];
       if (account?.Code === 'ConditionalCheckFailed') return 'inactive';
+      if (settings?.Code === 'ConditionalCheckFailed') return 'schedule-changed';
       if (
         picks?.Code === 'ConditionalCheckFailed' ||
         error.CancellationReasons?.some(({ Code }) => Code === 'TransactionConflict')

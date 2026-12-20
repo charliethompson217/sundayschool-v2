@@ -9,8 +9,7 @@ import { getUserByEmail } from '../db/users/users';
  *
  * Fires after a user successfully verifies their email address. Creates an
  * user record in DynamoDB keyed by an immutable UUID that is independent of
- * Cognito. Email is the stable lookup key — auth middleware resolves the full
- * user from DynamoDB on every authenticated request.
+ * Cognito. The user record is bound to the Cognito subject used at signup.
  *
  * Cognito expects the original event to be returned unchanged.
  */
@@ -24,7 +23,7 @@ export async function handler(event: PostConfirmationTriggerEvent): Promise<Post
   const email = attrs.email;
   const emailVerified: unknown = attrs.email_verified;
 
-  if (!email || (emailVerified !== 'true' && emailVerified !== true)) {
+  if (!email || !attrs.sub || (emailVerified !== 'true' && emailVerified !== true)) {
     console.error('PostConfirmation: no verified email in event', { sub: attrs.sub });
     return event;
   }
@@ -35,7 +34,7 @@ export async function handler(event: PostConfirmationTriggerEvent): Promise<Post
     // Repeated confirmations keep the existing profile.
     const existing = await getUserByEmail(tableName, email);
     if (existing) return event;
-    const user = await createUser(tableName, signupProfile(email, attrs));
+    const user = await createUser(tableName, signupProfile(email, attrs), attrs.sub);
     console.info('PostConfirmation: user created', { id: user.id, email });
   } catch (err) {
     // Email confirmation can finish independently. Sign-in can retry an approved signup.

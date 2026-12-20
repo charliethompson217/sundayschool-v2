@@ -62,9 +62,17 @@ export function RegularSeasonPicksForm({ weekMeta, onSubmit, existingSubmission 
   const { user } = useAuth();
   const inactive = user?.isActive === false;
   const openedAt = useFormOpenedAt();
-  const { data: lineup, isLoading: isLoadingLineup } = useQuery({
+  const {
+    data: lineup,
+    isLoading: isLoadingLineup,
+    refetch,
+  } = useQuery({
     ...weekDetailQuery(weekMeta.year, weekMeta.season_type, weekMeta.week),
     select: weekDetailToWeekLineup,
+    refetchInterval: () =>
+      !inactive && Date.now() < getFormSubmissionCutoff(Date.parse(weekMeta.submission_closes_at), openedAt)
+        ? 30_000
+        : false,
   });
 
   if (isLoadingLineup) {
@@ -77,11 +85,19 @@ export function RegularSeasonPicksForm({ weekMeta, onSubmit, existingSubmission 
 
   return (
     <RegularSeasonPicksFormInner
+      key={lineup.rankLineupVersion ?? 'original'}
       draftKey={`regular-picks:${user?.id}:${weekMeta.year}:${weekMeta.week}`}
       lineup={lineup}
       inactive={inactive}
       openedAt={openedAt}
-      onSubmit={onSubmit}
+      onSubmit={async (submission) => {
+        try {
+          await onSubmit(submission);
+        } catch (error) {
+          void refetch();
+          throw error;
+        }
+      }}
       existingSubmission={existingSubmission}
     />
   );
@@ -106,6 +122,9 @@ function RegularSeasonPicksFormInner({
 }: InnerProps) {
   const rankScheduled = lineup.scheduledMatchups.filter((sm) => sm.gameType === 'rank');
   const fileScheduled = lineup.scheduledMatchups.filter((sm) => sm.gameType === 'file');
+  const rankNeedsResubmission =
+    Boolean(existingSubmission?.rankedPicks.length) &&
+    existingSubmission?.rankLineupVersion !== lineup.rankLineupVersion;
 
   const [isResubmission] = useState(existingSubmission !== undefined);
   const now = Date.now();
@@ -195,7 +214,7 @@ function RegularSeasonPicksFormInner({
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      await onSubmit({ rankedPicks, filedPicks });
+      await onSubmit({ rankedPicks, filedPicks, rankLineupVersion: lineup.rankLineupVersion });
       clearRankedEdits();
       clearFileEdits();
       clearStep();
@@ -215,7 +234,7 @@ function RegularSeasonPicksFormInner({
   const reviewRank =
     rankOpen && !readOnly
       ? rankedDrafts
-      : (existingSubmission?.rankedPicks ?? []).flatMap((pick) => {
+      : (rankNeedsResubmission ? [] : (existingSubmission?.rankedPicks ?? [])).flatMap((pick) => {
           const game = rankScheduled.find(({ gameId }) => gameId === pick.gameId);
           return game ? [draftFromMatchup(game, pick.winner)] : [];
         });
@@ -247,6 +266,13 @@ function RegularSeasonPicksFormInner({
   return (
     <Stack>
       {submitError && <Alert color="red">{submitError}</Alert>}
+      {rankNeedsResubmission && (
+        <Alert color="orange">
+          {rankOpen && !inactive
+            ? 'The Rank lineup changed. Review and resubmit your Rank picks before the deadline.'
+            : 'The Rank lineup changed. Your previous Rank submission no longer counts.'}
+        </Alert>
+      )}
       {fileOnly && (
         <Alert icon={<IconLock size={16} />} color="orange">
           Rank picks are closed. You can still make File picks for games that are open.

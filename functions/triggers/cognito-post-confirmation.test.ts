@@ -25,7 +25,7 @@ import { handler } from './cognito-post-confirmation';
 function makeEvent(triggerSource: string, attrs: Record<string, string | boolean>): PostConfirmationTriggerEvent {
   return {
     triggerSource,
-    request: { userAttributes: { email_verified: 'true', ...attrs } },
+    request: { userAttributes: { email_verified: 'true', sub: 'test-subject', ...attrs } },
     response: {},
   } as unknown as PostConfirmationTriggerEvent;
 }
@@ -76,12 +76,16 @@ describe('cognito-post-confirmation handler', () => {
       preferred_username: 'newuser',
     });
     await handler(event);
-    expect(mockCreateUser).toHaveBeenCalledWith('test-users', {
-      email: 'new@example.com',
-      username: 'newuser',
-      firstName: 'New',
-      lastName: 'User',
-    });
+    expect(mockCreateUser).toHaveBeenCalledWith(
+      'test-users',
+      {
+        email: 'new@example.com',
+        username: 'newuser',
+        firstName: 'New',
+        lastName: 'User',
+      },
+      'test-subject',
+    );
   });
 
   it('falls back to email prefix as username when preferred_username is missing', async () => {
@@ -93,7 +97,11 @@ describe('cognito-post-confirmation handler', () => {
       family_name: 'Back',
     });
     await handler(event);
-    expect(mockCreateUser).toHaveBeenCalledWith('test-users', expect.objectContaining({ username: 'fallback' }));
+    expect(mockCreateUser).toHaveBeenCalledWith(
+      'test-users',
+      expect.objectContaining({ username: 'fallback' }),
+      'test-subject',
+    );
   });
 
   it('returns the event and does not throw when createUser fails', async () => {

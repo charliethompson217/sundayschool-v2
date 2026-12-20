@@ -719,7 +719,13 @@ def _post_event(event_type: str, games: List[Dict]) -> Tuple[bool, bool]:
         headers["X-SS-Signature"] = signature
 
     try:
-        resp = _requests.post(NOTIFY_URL, data=body_str, headers=headers, timeout=WEBHOOK_TIMEOUT_SECS)
+        resp = _requests.post(
+            NOTIFY_URL,
+            data=body_str,
+            headers=headers,
+            timeout=WEBHOOK_TIMEOUT_SECS,
+            allow_redirects=False,
+        )
         status = resp.status_code
         if status in (200, 201, 202, 204):
             return True, True

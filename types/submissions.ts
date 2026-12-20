@@ -19,6 +19,7 @@ export const ScheduledMatchupSchema = z.object({
 export type ScheduledMatchup = z.infer<typeof ScheduledMatchupSchema>;
 
 export const WeekLineupSchema = z.object({
+  rankLineupVersion: z.string().optional(),
   week: z.number().int().positive(),
   scheduledMatchups: z.array(ScheduledMatchupSchema).min(1),
   kickoff: z.iso.datetime(),
@@ -51,6 +52,7 @@ export type GamePickDraft = z.infer<typeof GamePickDraftSchema>;
 export const RegularSeasonPicksSubmissionSchema = z.object({
   rankedPicks: z.array(GamePickSchema),
   filedPicks: z.array(GamePickSchema),
+  rankLineupVersion: z.string().optional(),
 });
 export type RegularSeasonPicksSubmission = z.infer<typeof RegularSeasonPicksSubmissionSchema>;
 

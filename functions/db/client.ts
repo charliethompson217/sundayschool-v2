@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from '@a
 // ── Client singleton (reused across Lambda invocations) ──────────────────────
 
 let _docClient: DynamoDBDocumentClient | undefined;
+let _submissionClient: DynamoDBDocumentClient | undefined;
 
 export function getDocClient(): DynamoDBDocumentClient {
   if (!_docClient) {
@@ -12,6 +13,13 @@ export function getDocClient(): DynamoDBDocumentClient {
     });
   }
   return _docClient;
+}
+
+// Submission retries must return to the handler so it can recheck the deadline.
+export function getSubmissionClient(): DynamoDBDocumentClient {
+  return (_submissionClient ??= DynamoDBDocumentClient.from(new DynamoDBClient({ maxAttempts: 1 }), {
+    marshallOptions: { removeUndefinedValues: true },
+  }));
 }
 
 // ── Shared key builders ───────────────────────────────────────────────────────

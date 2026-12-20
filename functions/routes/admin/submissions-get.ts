@@ -15,7 +15,7 @@ export const handler = withAdmin(async (event: APIGatewayProxyEventV2) => {
   const { year, seasonType, week } = pathResult.params;
 
   const [records, roster] = await Promise.all([
-    getAllUsersWeekPicks(Resource.PicksTable.name, year, seasonType, week),
+    getAllUsersWeekPicks(Resource.PicksAccess.name, year, seasonType, week),
     getPicksRoster(),
   ]);
   const byUserId = Object.fromEntries(filterPlayerPicks(records, roster).map((record) => [record.userId, record]));

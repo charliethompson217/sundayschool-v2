@@ -12,7 +12,7 @@ export const handler = withAuth(async (event, user) => {
   if (!path.ok) return path.response;
   const { year, week } = path.params;
   const now = Date.now();
-  const meta = await getWeekMeta(Resource.SchedulesTable.name, year, '2', week);
+  const meta = await getWeekMeta(Resource.SchedulesTable.name, year, '2', week, true);
   if (!isResultsWeekAvailable(meta, now)) {
     return json(404, { error: 'Results are not available for this week' });
   }

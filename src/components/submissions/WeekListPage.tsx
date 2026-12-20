@@ -35,6 +35,7 @@ interface WeekListPageProps<T> extends PicksNavigation {
   }) => ReactNode;
   isLoadingSubmissions: boolean;
   isErrorSubmissions: boolean;
+  rankNeedsResubmission?: (meta: WeekMeta, submission: T) => boolean;
 }
 
 function getWeekStatus(meta: WeekMeta) {
@@ -46,11 +47,13 @@ function getWeekStatus(meta: WeekMeta) {
 function WeekRow({
   meta,
   saved,
+  rankNeedsResubmission = false,
   to,
   readOnly = false,
 }: {
   meta: WeekMeta;
   saved: boolean;
+  rankNeedsResubmission?: boolean;
   to: string;
   readOnly?: boolean;
 }) {
@@ -86,8 +89,12 @@ function WeekRow({
             {closed ? 'Closed' : upcoming ? 'Upcoming' : fileOnly ? 'File open' : 'Open'}
           </Badge>
           {saved && (
-            <Badge size="sm" variant="outline" color="gray">
-              Saved
+            <Badge size="sm" variant="outline" color={rankNeedsResubmission ? 'orange' : 'gray'}>
+              {rankNeedsResubmission
+                ? status === 'open' && !readOnly
+                  ? 'Resubmit Rank picks'
+                  : 'Rank not resubmitted'
+                : 'Saved'}
             </Badge>
           )}
         </Group>
@@ -132,6 +139,7 @@ export default function WeekListPage<T>({
   renderForm,
   isLoadingSubmissions,
   isErrorSubmissions,
+  rankNeedsResubmission,
 }: WeekListPageProps<T>) {
   const { user } = useAuth();
   const inactive = user?.isActive === false;
@@ -194,11 +202,13 @@ export default function WeekListPage<T>({
   const pastExpanded = showPast ?? openWeeks.length === 0;
 
   function renderRow(meta: WeekMeta) {
+    const submission = submissions[Number(meta.week)];
     return (
       <WeekRow
         key={meta.week}
         meta={meta}
-        saved={Boolean(submissions[Number(meta.week)])}
+        saved={Boolean(submission)}
+        rankNeedsResubmission={submission ? rankNeedsResubmission?.(meta, submission) : false}
         to={weekLink(meta.week)}
         readOnly={inactive}
       />

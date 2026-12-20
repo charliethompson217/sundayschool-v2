@@ -7,7 +7,17 @@ import prettierConfig from 'eslint-config-prettier';
 import eslintReact from '@eslint-react/eslint-plugin';
 
 export default [
-  { ignores: ['dist/**', '*.config.js', 'sst.config.ts', 'sst-env.d.ts'] },
+  {
+    ignores: [
+      'dist/**',
+      '.sst/**',
+      'ESPN/venv/**',
+      'previous_years/**',
+      '*.config.js',
+      'sst.config.ts',
+      '**/sst-env.d.ts',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   eslintReact.configs['recommended-typescript'],

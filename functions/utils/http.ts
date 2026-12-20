@@ -8,7 +8,7 @@ export function json(
 ): APIGatewayProxyResultV2 {
   return {
     statusCode,
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers },
     body: JSON.stringify(body),
   };
 }
@@ -23,6 +23,13 @@ export function parsePathParams<T extends string>(event: APIGatewayProxyEventV2,
   for (const key of keys) {
     const val = raw[key];
     if (!val) return { ok: false, response: json(400, { error: 'Missing path parameters' }) };
+    if (
+      (key === 'year' && !/^\d{4}$/.test(val)) ||
+      (key === 'seasonType' && !/^[123]$/.test(val)) ||
+      (key === 'week' && !/^[1-9]\d?$/.test(val))
+    ) {
+      return { ok: false, response: json(400, { error: 'Invalid season or week' }) };
+    }
     params[key] = val;
   }
   return { ok: true, params };

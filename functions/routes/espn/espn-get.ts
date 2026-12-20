@@ -9,7 +9,7 @@ export async function getHandler(event: APIGatewayProxyEventV2): Promise<APIGate
   const gameId = event.pathParameters?.gameId;
   if (!gameId) return json(400, { error: 'Missing gameId' });
 
-  const game = await getGameById(Resource.EspnGames.name, gameId);
+  const game = await getGameById(Resource.EspnRead.name, gameId);
   if (!game) return json(404, { error: 'Game not found' });
 
   return json(200, { game });
@@ -25,7 +25,7 @@ export async function listHandler(event: APIGatewayProxyEventV2): Promise<APIGat
 
   if (!year) return json(400, { error: '"year" query param is required' });
 
-  const tableName = Resource.EspnGames.name;
+  const tableName = Resource.EspnRead.name;
 
   let games;
   if (year && seasonType && week) {

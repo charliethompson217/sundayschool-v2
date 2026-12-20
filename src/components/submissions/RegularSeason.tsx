@@ -22,6 +22,9 @@ export default function RegularSeason({ year, week, weeks, listLink, weekLink }:
       submitPicks={submitPicks}
       isLoadingSubmissions={isLoadingSubmissions}
       isErrorSubmissions={isErrorSubmissions}
+      rankNeedsResubmission={(meta, picks) =>
+        picks.rankedPicks.length > 0 && picks.rankLineupVersion !== meta.rank_lineup_version
+      }
       renderForm={({ weekMeta, onSubmit, existingSubmission }) => (
         <RegularSeasonPicksForm weekMeta={weekMeta} onSubmit={onSubmit} existingSubmission={existingSubmission} />
       )}

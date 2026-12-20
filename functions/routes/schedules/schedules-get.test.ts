@@ -38,7 +38,8 @@ vi.mock('../../utils/auth/cognito-auth', () => ({
     handler(event, mockUser),
 }));
 
-vi.mock('../../db/schedules/schedules', () => ({
+vi.mock('../../db/schedules/schedules', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/schedules/schedules')>()),
   getWeekSchedule: mockGetWeekSchedule,
 }));
 
@@ -135,6 +136,18 @@ describe('schedules-get handler', () => {
   it('returns 400 when path parameters are missing', async () => {
     const res = await invoke(makeEvent({}));
     expect(res.statusCode).toBe(400);
+  });
+
+  it('shows new ESPN games as unused for admins without adding them to the player lineup', async () => {
+    const params = { year: '2024', seasonType: '2', week: '1' };
+    mockGetGamesByWeek.mockResolvedValue([espnGame, { ...espnGame, game_id: 'new-game' }]);
+    expect(body(await invoke(makeEvent(params))).games).toMatchObject([
+      { game_id: scheduleGame.game_id },
+      { game_id: 'new-game', include_in_rank: false, include_in_file: false },
+    ]);
+    mockUser.isAdmin = false;
+    mockGetWeekSchedule.mockResolvedValue({ meta: publishedMeta, games: [scheduleGame] });
+    expect(body(await invoke(makeEvent(params))).games).toHaveLength(1);
   });
 
   it('returns 404 when the week META does not exist', async () => {

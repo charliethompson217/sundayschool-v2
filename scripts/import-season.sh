@@ -29,7 +29,8 @@ fi
 tmp_dir="$(mktemp -d)"
 trap 'rm -f "$tmp_dir/workbooks.json" "$tmp_dir/import.cjs"; rmdir "$tmp_dir"' EXIT
 umask 077
-deno run --config "$root/scripts/deno.json" --allow-read "$root/scripts/read-workbook.ts" \
+deno run --frozen --config "$root/scripts/deno.json" --allow-import=cdn.sheetjs.com \
+  --allow-read "$root/scripts/read-workbook.ts" \
   "${workbooks[@]}" > "$tmp_dir/workbooks.json"
 
 cd "$root"

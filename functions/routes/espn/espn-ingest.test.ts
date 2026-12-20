@@ -40,6 +40,7 @@ vi.mock('@aws-sdk/lib-dynamodb', () => {
     QueryCommand: makeCmd(),
     ScanCommand: makeCmd(),
     DeleteCommand: makeCmd(),
+    TransactWriteCommand: makeCmd(),
   };
 });
 
@@ -170,7 +171,7 @@ describe('espn-ingest handler', () => {
     const resBody = JSON.parse(res.body as string);
     expect(resBody.status).toBe('ok');
     expect(resBody.gamesProcessed).toBe(1);
-    // 1 ESPN UpdateCommand + 2 SchedulesTable PutCommands (META + game auto-fill)
+    // One ESPN update, one schedule META put, and one draft game transaction
     expect(mockSend).toHaveBeenCalledTimes(3);
     const cmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
     expect(cmd.input.TableName).toBe(TEST_TABLE);
@@ -188,9 +189,14 @@ describe('espn-ingest handler', () => {
     expect((metaCmd.input.Item as Record<string, unknown>).sk).toBe('META');
     expect((metaCmd.input.Item as Record<string, unknown>).is_published).toBe(false);
     expect(metaCmd.input.ConditionExpression).toContain('attribute_not_exists(pk)');
-    const gameCmd = mockSend.mock.calls[2][0] as { input: Record<string, unknown> };
-    expect(gameCmd.input.TableName).toBe(TEST_SCHEDULES_TABLE);
-    expect((gameCmd.input.Item as Record<string, unknown>).game_id).toBe('401547417');
+    expect(mockSend.mock.calls[2][0]).toMatchObject({
+      input: {
+        TransactItems: [
+          { Update: { TableName: TEST_SCHEDULES_TABLE, ConditionExpression: 'is_published = :draft' } },
+          { Put: { TableName: TEST_SCHEDULES_TABLE, Item: { game_id: '401547417' } } },
+        ],
+      },
+    });
   });
 
   it('does not auto-fill SchedulesTable for game_final events', async () => {

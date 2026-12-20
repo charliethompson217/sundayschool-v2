@@ -41,7 +41,7 @@ const {
 
 vi.mock('sst', () => ({
   Resource: {
-    PicksTable: { name: 'test-picks' },
+    PicksAccess: { name: 'test-picks' },
     SchedulesTable: { name: 'test-schedules' },
     EspnGames: { name: 'test-espn' },
     UsersTable: { name: 'test-users' },
@@ -222,6 +222,49 @@ describe('submissions-put handler', () => {
     expect(body(res).closes_at).toBe(CLOSED_META.submission_closes_at);
   });
 
+  it('rejects a submission that names another player', async () => {
+    const res = await invoke(
+      { year: '2024', seasonType: '2', week: '1' },
+      { kind: 'regular', picks: VALID_REGULAR_PICKS, userId: 'different-player' },
+    );
+    expect(res.statusCode).toBe(400);
+    expect(mockSaveUserPicks).not.toHaveBeenCalled();
+  });
+
+  it.each(['rank', 'file'])('keeps %s picks locked after ESPN lists a later kickoff', async (type) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const firstKickoff = Date.parse('2024-09-01T18:00:00Z');
+    vi.setSystemTime(firstKickoff + 600_000);
+    const game = { game_id: 'KC-BAL', away: 'KC', home: 'BAL' };
+    mockGetWeekGames.mockResolvedValue([{ game_id: game.game_id, [`include_in_${type}`]: true }]);
+    mockGetGamesByWeek.mockResolvedValue([
+      { ...game, start_time: new Date(firstKickoff).toISOString() },
+      { ...game, start_time: new Date(firstKickoff + 86_400_000).toISOString() },
+    ]);
+    const picks =
+      type === 'rank' ? VALID_REGULAR_PICKS : { rankedPicks: [], filedPicks: VALID_REGULAR_PICKS.rankedPicks };
+    const res = await invoke({ year: '2024', seasonType: '2', week: '1' }, { kind: 'regular', picks });
+    expect(res.statusCode).toBe(409);
+    expect(mockSaveUserPicks).not.toHaveBeenCalled();
+  });
+
+  it('rechecks the deadline before retrying a conflicting write', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const cutoff = Date.parse(CLOSED_META.submission_closes_at) + 600_000;
+    vi.setSystemTime(cutoff - 1);
+    mockGetWeekMeta.mockResolvedValue(CLOSED_META);
+    mockSaveUserPicks.mockImplementationOnce(async () => {
+      vi.setSystemTime(cutoff);
+      return 'conflict';
+    });
+    const res = await invoke(
+      { year: '2024', seasonType: '2', week: '1' },
+      { kind: 'regular', picks: VALID_REGULAR_PICKS },
+    );
+    expect(res.statusCode).toBe(409);
+    expect(mockSaveUserPicks).toHaveBeenCalledTimes(1);
+  });
+
   it('allows submission when submission_closes_at is in the future', async () => {
     const res = await invoke(
       { year: '2024', seasonType: '2', week: '1' },
@@ -276,7 +319,7 @@ describe('submissions-put handler', () => {
 
   it('looks up the week meta with the correct table name and path params', async () => {
     await invoke({ year: '2024', seasonType: '2', week: '1' }, { kind: 'regular', picks: VALID_REGULAR_PICKS });
-    expect(mockGetWeekMeta).toHaveBeenCalledWith('test-schedules', '2024', '2', '1');
+    expect(mockGetWeekMeta).toHaveBeenCalledWith('test-schedules', '2024', '2', '1', true);
   });
 
   // ── Body validation ───────────────────────────────────────────────────────
@@ -358,7 +401,49 @@ describe('submissions-put handler', () => {
       'test-users',
       expect.objectContaining({ picks: VALID_REGULAR_PICKS }),
       undefined,
+      { tableName: 'test-schedules', version: undefined },
     );
+  });
+
+  it('requires a fresh Rank submission for the current lineup version', async () => {
+    mockGetWeekMeta.mockResolvedValue({
+      ...OPEN_META,
+      rank_lineup_version: 'lineup-2',
+      schedule_config_version: 'week-2',
+    });
+    const params = { year: '2024', seasonType: '2', week: '1' };
+    expect((await invoke(params, { kind: 'regular', picks: VALID_REGULAR_PICKS })).statusCode).toBe(409);
+    expect(mockSaveUserPicks).not.toHaveBeenCalled();
+
+    const picks = { ...VALID_REGULAR_PICKS, rankLineupVersion: 'lineup-2' };
+    expect((await invoke(params, { kind: 'regular', picks })).statusCode).toBe(200);
+    expect(mockSaveUserPicks).toHaveBeenCalledWith(
+      'test-picks',
+      'test-users',
+      expect.objectContaining({ picks }),
+      undefined,
+      { tableName: 'test-schedules', version: 'week-2' },
+    );
+  });
+
+  it('does not turn an older Rank submission into a current one when saving File picks', async () => {
+    mockGetWeekMeta.mockResolvedValue({ ...OPEN_META, rank_lineup_version: 'lineup-2' });
+    mockGetWeekGames.mockResolvedValue([{ game_id: 'KC-BAL', include_in_file: true }]);
+    mockGetUserWeekPicks.mockResolvedValue({
+      ...REGULAR_PICKS_ITEM,
+      picks: { ...VALID_REGULAR_PICKS, rankLineupVersion: 'lineup-1' },
+    });
+    const res = await invoke(
+      { year: '2024', seasonType: '2', week: '1' },
+      {
+        kind: 'regular',
+        picks: { rankedPicks: [], filedPicks: [{ gameId: 'KC-BAL', winner: 'KC' }], rankLineupVersion: 'lineup-2' },
+      },
+    );
+    expect(res.statusCode).toBe(200);
+    expect(body(res).picks).toMatchObject({
+      picks: { rankLineupVersion: 'lineup-1', filedPicks: [{ gameId: 'KC-BAL' }] },
+    });
   });
 
   it('accepts a first File-only submission after Rank closes and rejects a started File game', async () => {

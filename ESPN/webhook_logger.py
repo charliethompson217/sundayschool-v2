@@ -44,7 +44,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    server = HTTPServer(("", PORT), Handler)
+    server = HTTPServer(("127.0.0.1", PORT), Handler)
     print(f"Listening on http://localhost:{PORT}  —  logging to {LOG_FILE}")
     try:
         server.serve_forever()

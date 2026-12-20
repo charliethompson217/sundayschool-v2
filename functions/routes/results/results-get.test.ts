@@ -17,8 +17,6 @@ import { handler as potsHandler } from './pots-get';
 import { handler as budgetHandler } from '../submissions/playoff-budget-get';
 
 const mocks = vi.hoisted(() => ({
-  getSeasonScheduleGames: vi.fn(),
-  getGamesBySeason: vi.fn(),
   getAllUsersSeasonPicks: vi.fn(),
   getWeekMeta: vi.fn(),
   getWeekGames: vi.fn(),
@@ -33,19 +31,22 @@ vi.mock('sst', () => ({
   Resource: {
     SchedulesTable: { name: 'schedules' },
     EspnGames: { name: 'espn' },
-    PicksTable: { name: 'picks' },
+    PicksAccess: { name: 'picks' },
     UsersTable: { name: 'users' },
   },
 }));
 vi.mock('../../db/schedules/schedules', () => ({
   getWeekMeta: mocks.getWeekMeta,
   getWeekGames: mocks.getWeekGames,
-  getSeasonScheduleGames: mocks.getSeasonScheduleGames,
+  getWeekSchedule: async (table: string, year: string, seasonType: string, week: string) => {
+    const weeks: WeekMetaRecord[] = await mocks.listSeasonWeekMetas.getMockImplementation()!(table, year, seasonType);
+    const meta = weeks.find((item) => item.week === week);
+    return meta ? { meta, games: await mocks.getWeekGames(table, year, seasonType, week, true) } : null;
+  },
   listSeasonWeekMetas: mocks.listSeasonWeekMetas,
 }));
 vi.mock('../../db/espn/reads', () => ({
   getGamesByWeek: mocks.getGamesByWeek,
-  getGamesBySeason: mocks.getGamesBySeason,
 }));
 vi.mock('../../db/picks/picks', () => ({
   getAllUsersWeekPicks: mocks.getAllUsersWeekPicks,
@@ -93,23 +94,16 @@ async function getResults(season = false) {
 }
 
 function mockSeasonReads(weeks: string[]) {
-  for (const [seasonRead, weekRead] of [
-    [mocks.getSeasonScheduleGames, mocks.getWeekGames],
-    [mocks.getGamesBySeason, mocks.getGamesByWeek],
-    [mocks.getAllUsersSeasonPicks, mocks.getAllUsersWeekPicks],
-  ]) {
-    seasonRead.mockImplementation(async (table, year, seasonType) => {
-      const readWeek = weekRead.getMockImplementation()!;
-      return (
-        await Promise.all(
-          weeks.map(async (week) => {
-            const rows = await readWeek(table, year, seasonType, week);
-            return rows.map((row: object) => ({ ...row, week }));
-          }),
-        )
-      ).flat();
-    });
-  }
+  mocks.getAllUsersSeasonPicks.mockImplementation(async (table, year, seasonType) => {
+    const readWeek = mocks.getAllUsersWeekPicks.getMockImplementation()!;
+    const records = await Promise.all(
+      weeks.map(async (week) => {
+        const rows = await readWeek(table, year, seasonType, week);
+        return rows.map((row: object) => ({ ...row, week }));
+      }),
+    );
+    return records.flat();
+  });
 }
 
 describe('weekly results', () => {
@@ -172,6 +166,18 @@ describe('weekly results', () => {
     vi.setSystemTime(new Date('2025-11-27T17:29:59Z'));
     expect((await getResults()).statusCode).toBe(404);
     expect(mocks.getAllUsersWeekPicks).not.toHaveBeenCalled();
+  });
+
+  it('ignores superseded Rank picks while preserving File picks in results', async () => {
+    vi.setSystemTime(new Date('2025-11-30T19:00:00Z'));
+    const meta = await mocks.getWeekMeta();
+    mocks.getWeekMeta.mockResolvedValue({ ...meta, rank_lineup_version: 'revised' });
+    const response = await getResults();
+    expect(response.statusCode).toBe(200);
+    expect(WeeklyResultsResponseSchema.parse(JSON.parse(response.body ?? ''))).toMatchObject({
+      rankVisible: true,
+      players: [{ rankedPicks: [], filedPicks: [{ gameId: 'thursday' }] }],
+    });
   });
 
   it('lets an inactive player see other players’ revealed picks and keeps inactive players’ saved picks in results', async () => {

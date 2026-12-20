@@ -15,7 +15,7 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user: User
   if (!pathResult.ok) return pathResult.response;
   const { year, seasonType, week } = pathResult.params;
 
-  const tableName = Resource.PicksTable.name;
+  const tableName = Resource.PicksAccess.name;
   const record = await getUserWeekPicks(tableName, user.id, year, seasonType, week);
 
   return json(200, { picks: record ?? null });

@@ -1,4 +1,4 @@
-import type { EspnGameRecord } from './espn';
+import { indexEspnGames, type EspnGameRecord } from './espn';
 import type { ScheduleGameRecord, WeekMeta } from './schedules';
 import { MatchupSchema } from './teams';
 
@@ -17,7 +17,7 @@ export function getPlayoffRules(meta: WeekMeta) {
 }
 
 export function getPlayoffGames(scheduled: readonly ScheduleGameRecord[], espn: readonly EspnGameRecord[]) {
-  const byId = new Map(espn.map((game) => [game.game_id, game]));
+  const byId = indexEspnGames(espn);
   return scheduled
     .flatMap((game) => {
       if (!game.is_wagerable || game.home_spread == null || !game.wager_matchup) return [];

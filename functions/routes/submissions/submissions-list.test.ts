@@ -24,7 +24,7 @@ const { mockUser, mockGetUserSeasonPicks } = vi.hoisted(() => ({
 
 vi.mock('sst', () => ({
   Resource: {
-    PicksTable: { name: 'test-picks' },
+    PicksAccess: { name: 'test-picks' },
     UsersTable: { name: 'test-users' },
     UserPool: { id: 'test-pool' },
     WebClient: { id: 'test-client' },

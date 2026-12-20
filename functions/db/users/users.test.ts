@@ -8,7 +8,7 @@ const mockSend = vi.hoisted(() => vi.fn());
 
 vi.mock('../client', () => ({ getDocClient: () => ({ send: mockSend }) }));
 
-import { getUserByEmail, getUserById, getAllUsers, setAdmin, setPlayerActive } from './users';
+import { bindCognitoAccount, getUserByEmail, getUserById, getAllUsers, setAdmin, setPlayerActive } from './users';
 
 const TABLE = 'test-users';
 
@@ -27,6 +27,31 @@ const baseItem = {
   isPlayer: true,
   phone: null,
 };
+
+describe('bindCognitoAccount', () => {
+  beforeEach(() => mockSend.mockReset());
+
+  it('keeps the player ID while binding a legacy profile', async () => {
+    mockSend.mockResolvedValueOnce({ Attributes: { ...baseItem, cognitoSub: 'original-subject' } });
+    await expect(bindCognitoAccount(TABLE, baseItem, 'original-subject')).resolves.toMatchObject({
+      id: baseItem.id,
+      cognitoSub: 'original-subject',
+    });
+    expect(mockSend.mock.calls[0][0]).toMatchObject({
+      input: {
+        Key: { pk: 'USER#u1', sk: '#META' },
+        ConditionExpression: 'email = :email AND attribute_not_exists(cognitoSub)',
+      },
+    });
+  });
+
+  it('does not attach a different subject if another request already bound the account', async () => {
+    mockSend
+      .mockRejectedValueOnce(new ConditionalCheckFailedException({ $metadata: {}, message: 'Already bound' }))
+      .mockResolvedValueOnce({ Item: { ...baseItem, cognitoSub: 'original-subject' } });
+    await expect(bindCognitoAccount(TABLE, baseItem, 'different-subject')).resolves.toBeNull();
+  });
+});
 
 // ── getUserByEmail ────────────────────────────────────────────────────────────
 

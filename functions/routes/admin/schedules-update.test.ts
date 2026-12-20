@@ -3,7 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks (hoisted before imports) ───────────────────────────────────────────
 
-const { mockUser, mockBuildMetaItem, mockBuildGameItem, mockUpdateWeek, mockGetWeekMeta } = vi.hoisted(() => ({
+const {
+  mockUser,
+  mockBuildMetaItem,
+  mockBuildGameItem,
+  mockUpdateWeek,
+  mockGetWeekMeta,
+  mockGetWeekGames,
+  mockGetGamesByWeek,
+} = vi.hoisted(() => ({
   mockUser: {
     id: 'user-1',
     email: 'admin@test.com',
@@ -23,11 +31,14 @@ const { mockUser, mockBuildMetaItem, mockBuildGameItem, mockUpdateWeek, mockGetW
   mockBuildGameItem: vi.fn(),
   mockUpdateWeek: vi.fn(),
   mockGetWeekMeta: vi.fn(),
+  mockGetWeekGames: vi.fn(),
+  mockGetGamesByWeek: vi.fn(),
 }));
 
 vi.mock('sst', () => ({
   Resource: {
     SchedulesTable: { name: 'test-schedules' },
+    EspnGames: { name: 'test-espn' },
     UsersTable: { name: 'test-users' },
     UserPool: { id: 'test-pool' },
     WebClient: { id: 'test-client' },
@@ -50,8 +61,9 @@ vi.mock('../../db/schedules/schedules', () => ({
   buildGameItem: mockBuildGameItem,
   updateWeek: mockUpdateWeek,
   getWeekMeta: mockGetWeekMeta,
-  getWeekGames: vi.fn().mockResolvedValue([]),
+  getWeekGames: mockGetWeekGames,
 }));
+vi.mock('../../db/espn/reads', () => ({ getGamesByWeek: mockGetGamesByWeek }));
 
 const { mockSavePlayoffWeek } = vi.hoisted(() => ({ mockSavePlayoffWeek: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../db/schedules/playoffs', async (importOriginal) => ({
@@ -138,6 +150,8 @@ function parseBody(res: APIGatewayProxyStructuredResultV2) {
 describe('schedules-update handler', () => {
   beforeEach(() => {
     mockGetWeekMeta.mockResolvedValue(builtMeta);
+    mockGetWeekGames.mockResolvedValue([]);
+    mockGetGamesByWeek.mockResolvedValue([]);
     mockBuildMetaItem.mockReturnValue(builtMeta);
     mockBuildGameItem.mockReturnValue(builtGame);
     mockUpdateWeek.mockResolvedValue(undefined);
@@ -181,7 +195,7 @@ describe('schedules-update handler', () => {
 
   it('calls getWeekMeta before updating to verify the week exists', async () => {
     await invoke(makeEvent({ year: '2024', seasonType: '2', week: '1' }, regularBody));
-    expect(mockGetWeekMeta).toHaveBeenCalledWith('test-schedules', '2024', '2', '1');
+    expect(mockGetWeekMeta).toHaveBeenCalledWith('test-schedules', '2024', '2', '1', true);
     expect(mockUpdateWeek).toHaveBeenCalledOnce();
   });
 
@@ -212,6 +226,72 @@ describe('schedules-update handler', () => {
     const res = await invoke(makeEvent({ year: '2024', seasonType: '3', week: '1' }, playoffBody));
     expect(res.statusCode).toBe(409);
     expect(mockSavePlayoffWeek).not.toHaveBeenCalled();
+  });
+
+  it('keeps a regular season week published', async () => {
+    mockGetWeekMeta.mockResolvedValue({ ...builtMeta, is_published: true });
+    const res = await invoke(makeEvent({ year: '2024', seasonType: '2', week: '1' }, regularBody));
+    expect(res.statusCode).toBe(409);
+    expect(mockUpdateWeek).not.toHaveBeenCalled();
+  });
+
+  describe('published regular season edits', () => {
+    const params = { year: '2024', seasonType: '2', week: '1' };
+    const newGame = { ...builtGame, sk: 'GAME#new-game', game_id: 'new-game' };
+    const prior = { ...builtMeta, is_published: true, rank_lineup_version: 'previous-lineup' };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2024-09-06T12:00:00Z'));
+      mockGetWeekMeta.mockResolvedValue(prior);
+      mockGetWeekGames.mockResolvedValue([builtGame]);
+      mockGetGamesByWeek.mockResolvedValue([
+        { game_id: builtGame.game_id, start_time: '2024-09-07T19:00:00Z' },
+        { game_id: newGame.game_id, start_time: '2024-09-07T22:00:00Z' },
+      ]);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('updates the close time without requiring new Rank picks', async () => {
+      const next = { ...builtMeta, is_published: true, submission_closes_at: '2024-09-06T19:00:00.000Z' };
+      mockBuildMetaItem.mockReturnValue(next);
+      const res = await invoke(makeEvent(params, { ...regularBody, meta: next }));
+      expect(res.statusCode).toBe(200);
+      expect(parseBody(res).meta).toMatchObject({
+        submission_closes_at: next.submission_closes_at,
+        rank_lineup_version: 'previous-lineup',
+      });
+    });
+
+    it('requires new Rank picks when a future game is added to Rank', async () => {
+      const next = { ...prior };
+      mockBuildMetaItem.mockReturnValue(next);
+      mockBuildGameItem.mockReturnValueOnce(builtGame).mockReturnValueOnce(newGame);
+      const res = await invoke(makeEvent(params, { meta: next, games: [builtGame, newGame] }));
+      expect(res.statusCode).toBe(200);
+      expect(parseBody(res).meta).toMatchObject({ rank_lineup_version: expect.any(String) });
+      expect(parseBody(res).meta).not.toMatchObject({ rank_lineup_version: 'previous-lineup' });
+    });
+
+    it('allows adding a future File game after Rank closes without resetting Rank picks', async () => {
+      vi.setSystemTime(new Date('2024-09-06T17:15:00Z'));
+      const fileGame = { ...newGame, include_in_rank: false, include_in_file: true };
+      mockBuildMetaItem.mockReturnValue({ ...prior });
+      mockBuildGameItem.mockReturnValueOnce(builtGame).mockReturnValueOnce(fileGame);
+      const res = await invoke(makeEvent(params, { meta: prior, games: [builtGame, fileGame] }));
+      expect(res.statusCode).toBe(200);
+      expect(parseBody(res).meta).toMatchObject({ rank_lineup_version: 'previous-lineup' });
+    });
+
+    it('does not reopen a closed Rank window or change its lineup', async () => {
+      vi.setSystemTime(new Date('2024-09-06T17:10:00Z'));
+      const next = { ...prior, submission_closes_at: '2024-09-06T19:00:00.000Z' };
+      mockBuildMetaItem.mockReturnValue(next);
+      mockBuildGameItem.mockReturnValueOnce(builtGame).mockReturnValueOnce(newGame);
+      const res = await invoke(makeEvent(params, { meta: next, games: [builtGame, newGame] }));
+      expect(res.statusCode).toBe(409);
+      expect(mockUpdateWeek).not.toHaveBeenCalled();
+    });
   });
 
   it('returns 500 on unexpected DynamoDB error', async () => {

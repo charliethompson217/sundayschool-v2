@@ -11,12 +11,14 @@ const { verify, getUserByEmail, getSignupSettings, updateSignupSettings } = vi.h
 vi.mock('sst', () => ({
   Resource: {
     UsersTable: { name: 'test-users' },
-    UserPool: { id: 'test-pool' },
-    WebClient: { id: 'test-client' },
+    CognitoAuth: { userPoolId: 'test-pool', clientId: 'test-client' },
   },
 }));
 vi.mock('aws-jwt-verify', () => ({ CognitoJwtVerifier: { create: () => ({ verify }) } }));
-vi.mock('../../db/users/users', () => ({ getUserByEmail }));
+vi.mock('../../db/users/users', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/users/users')>()),
+  getUserByEmail,
+}));
 vi.mock('../../db/users/signup', () => ({ getSignupSettings, updateSignupSettings }));
 
 import { get, update } from './signup-settings';
@@ -27,13 +29,23 @@ const event = { headers: { authorization: 'Bearer valid-token' } } as unknown as
 describe('admin signup settings', () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    verify.mockResolvedValue({ email: 'admin@example.com', email_verified: true });
-    getUserByEmail.mockResolvedValue({ isAdmin: true, isActive: true });
+    verify.mockResolvedValue({ email: 'admin@example.com', email_verified: true, sub: 'admin-subject' });
+    getUserByEmail.mockResolvedValue({
+      isAdmin: true,
+      isActive: true,
+      cognitoSub: 'admin-subject',
+      email: 'admin@example.com',
+    });
   });
 
   it('keeps the invite code private and restricts settings changes to admins', async () => {
     expect(await get({ ...event, headers: {} })).toMatchObject({ statusCode: 401 });
-    getUserByEmail.mockResolvedValue({ isAdmin: false, isActive: true });
+    getUserByEmail.mockResolvedValue({
+      isAdmin: false,
+      isActive: true,
+      cognitoSub: 'admin-subject',
+      email: 'admin@example.com',
+    });
     expect(await get(event)).toMatchObject({ statusCode: 403 });
     expect(await update({ ...event, body: JSON.stringify(settings) })).toMatchObject({ statusCode: 403 });
     expect(getSignupSettings).not.toHaveBeenCalled();

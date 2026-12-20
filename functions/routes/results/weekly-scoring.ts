@@ -9,10 +9,10 @@ import type { EspnGameRecord } from '@/types/espn';
 import { SUBMISSION_GRACE_PERIOD_MS } from '@/types/submission-window';
 import type { PicksRecord } from '@/types/submissions';
 import { groupByWeek } from '../../db/client';
-import { getGamesByWeek, getGamesBySeason } from '../../db/espn/reads';
+import { getGamesByWeek } from '../../db/espn/reads';
 import { getAllUsersWeekPicks, getAllUsersSeasonPicks } from '../../db/picks/picks';
 import { filterPlayerPicks, getPicksRoster } from '../../db/picks/player-picks';
-import { getWeekGames, getSeasonScheduleGames } from '../../db/schedules/schedules';
+import { getWeekGames, getWeekSchedule } from '../../db/schedules/schedules';
 
 export function isResultsWeekAvailable(meta: WeekMetaRecord | null, now: number): meta is WeekMetaRecord {
   return meta !== null && meta.is_published && now >= Date.parse(meta.submission_closes_at);
@@ -21,39 +21,39 @@ export function isResultsWeekAvailable(meta: WeekMetaRecord | null, now: number)
 export async function getWeeklyScoringInputs(meta: WeekMetaRecord, now: number) {
   const { year, season_type: seasonType, week } = meta;
   const [scheduled, espn, records, roster] = await Promise.all([
-    getWeekGames(Resource.SchedulesTable.name, year, seasonType, week),
-    getGamesByWeek(Resource.EspnGames.name, year, seasonType, week),
-    getAllUsersWeekPicks(Resource.PicksTable.name, year, seasonType, week),
+    getWeekGames(Resource.SchedulesTable.name, year, seasonType, week, true),
+    getGamesByWeek(Resource.EspnGames.name, year, seasonType, week, true),
+    getAllUsersWeekPicks(Resource.PicksAccess.name, year, seasonType, week),
     getPicksRoster(),
   ]);
   const archived =
     !meta.archived_scoring &&
     filterPlayerPicks(records, roster).some((record) => record.archived_username !== undefined)
-      ? archivedParticipation(await getAllUsersSeasonPicks(Resource.PicksTable.name, year, seasonType), roster)
+      ? archivedParticipation(await getAllUsersSeasonPicks(Resource.PicksAccess.name, year, seasonType), roster)
       : new Map();
   return { ...scoreInputs(meta, now, roster, scheduled, espn, records, archived), roster };
 }
 
 export async function getSeasonScoringInputs(year: string, weeks: readonly WeekMetaRecord[], now: number) {
-  const [scheduled, espn, picks, roster] = await Promise.all([
-    getSeasonScheduleGames(Resource.SchedulesTable.name, year, '2').then(groupByWeek),
-    getGamesBySeason(Resource.EspnGames.name, year, '2').then(groupByWeek),
-    getAllUsersSeasonPicks(Resource.PicksTable.name, year, '2'),
+  const [gamesByWeek, picks, roster] = await Promise.all([
+    Promise.all(
+      weeks.map(({ week }) =>
+        Promise.all([
+          getWeekSchedule(Resource.SchedulesTable.name, year, '2', week),
+          getGamesByWeek(Resource.EspnGames.name, year, '2', week, true),
+        ]),
+      ),
+    ),
+    getAllUsersSeasonPicks(Resource.PicksAccess.name, year, '2'),
     getPicksRoster(),
   ]);
   const byWeek = groupByWeek(picks);
   const archived = archivedParticipation(picks, roster);
-  const inputs = weeks.map((meta) =>
-    scoreInputs(
-      meta,
-      now,
-      roster,
-      scheduled.get(meta.week) ?? [],
-      espn.get(meta.week) ?? [],
-      byWeek.get(meta.week) ?? [],
-      archived,
-    ),
-  );
+  const inputs = gamesByWeek.flatMap(([schedule, espn]) => {
+    if (!schedule || !isResultsWeekAvailable(schedule.meta, now)) return [];
+    const { meta, games } = schedule;
+    return [scoreInputs(meta, now, roster, games, espn, byWeek.get(meta.week) ?? [], archived)];
+  });
   return { inputs, roster };
 }
 
@@ -132,7 +132,8 @@ function scoreInputs(
   );
   const visible = [...picksByPlayer.values()].flatMap((record) => {
     if (record.kind !== 'regular' || !participantIds.has(record.userId)) return [];
-    const rankedPicks = rankVisible ? record.picks.rankedPicks : [];
+    const rankedPicks =
+      rankVisible && record.picks.rankLineupVersion === meta.rank_lineup_version ? record.picks.rankedPicks : [];
     const filedPicks = record.picks.filedPicks.filter((pick) => visibleFileIds.has(pick.gameId));
     if (!rankedPicks.length && !filedPicks.length) return [];
     return [[record.userId, { rankedPicks, filedPicks }] as const];

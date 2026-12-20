@@ -42,6 +42,9 @@ export default $config({
 
     const userPool = new sst.aws.CognitoUserPool('UserPool', {
       usernames: ['email'],
+      transform: {
+        userPool: { userAttributeUpdateSettings: { attributesRequireVerificationBeforeUpdates: ['email'] } },
+      },
       triggers: {
         preSignUp: {
           handler: 'functions/triggers/cognito-pre-signup.handler',
@@ -61,8 +64,13 @@ export default $config({
       },
     });
 
-    const identityPool = new sst.aws.CognitoIdentityPool('IdentityPool', {
+    const cognitoAuth = new sst.Linkable('CognitoAuth', {
+      properties: { userPoolId: userPool.id, clientId: client.id },
+    });
+
+    new sst.aws.CognitoIdentityPool('IdentityPool', {
       userPools: [{ userPool: userPool.id, client: client.id }],
+      transform: { identityPool: { allowUnauthenticatedIdentities: false } },
     });
 
     // ── DynamoDB: ESPN raw game data ─────────────────────────────────────────
@@ -139,6 +147,30 @@ export default $config({
       },
     });
 
+    const picksAccess = new sst.Linkable('PicksAccess', {
+      properties: { name: picksTable.name },
+      include: [
+        sst.aws.permission({
+          actions: ['dynamodb:GetItem', 'dynamodb:Query'],
+          resources: [picksTable.arn, $interpolate`${picksTable.arn}/index/*`],
+        }),
+      ],
+    });
+
+    const espnRead = new sst.Linkable('EspnRead', {
+      properties: { name: espnGames.name },
+      include: [
+        sst.aws.permission({
+          actions: ['dynamodb:Query'],
+          resources: [espnGames.arn, $interpolate`${espnGames.arn}/index/*`],
+        }),
+      ],
+    });
+    const signupStatusRead = new sst.Linkable('SignupStatusRead', {
+      properties: { name: usersTable.name },
+      include: [sst.aws.permission({ actions: ['dynamodb:GetItem', 'dynamodb:Scan'], resources: [usersTable.arn] })],
+    });
+
     // ── Internal ingest API (machine-to-machine only) ────────────────────────
 
     const ingestApi = new sst.aws.ApiGatewayV2('IngestApi');
@@ -151,7 +183,7 @@ export default $config({
     // ── User API (Cognito JWT authenticated) ─────────────────────────────────
     //
     // Authenticated routes use withAuth, which verifies the Cognito ID token,
-    // looks up the user by email in DynamoDB, and passes the full user record
+    // checks the Cognito subject against the DynamoDB account, and passes the profile
     // to the handler. Admin/role checks are performed against DynamoDB fields.
 
     const userApi = new sst.aws.ApiGatewayV2('UserApi', {
@@ -164,107 +196,118 @@ export default $config({
 
     userApi.route('GET /signup/status', {
       handler: 'functions/routes/users/signup-status.handler',
-      link: [usersTable],
+      link: [signupStatusRead],
     });
 
-    userApi.route('GET /me', {
+    const authorizer = userApi.addAuthorizer({
+      name: 'CognitoSession',
+      jwt: {
+        issuer: $interpolate`https://cognito-idp.${aws.getRegionOutput().name}.amazonaws.com/${userPool.id}`,
+        audiences: [client.id],
+      },
+    });
+    const authenticatedRoute = (path: string, handler: Parameters<typeof userApi.route>[1]) =>
+      userApi.route(path, handler, { auth: { jwt: { authorizer: authorizer.id } } });
+
+    authenticatedRoute('GET /me', {
       handler: 'functions/routes/users/user-me.handler',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /admin/users', {
+    authenticatedRoute('GET /admin/users', {
       handler: 'functions/routes/admin/users-get.handler',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /admin/signup-settings', {
+    authenticatedRoute('GET /admin/signup-settings', {
       handler: 'functions/routes/admin/signup-settings.get',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('PUT /admin/signup-settings', {
+    authenticatedRoute('PUT /admin/signup-settings', {
       handler: 'functions/routes/admin/signup-settings.update',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('PUT /admin/users/{userId}/admin', {
+    authenticatedRoute('PUT /admin/users/{userId}/admin', {
       handler: 'functions/routes/admin/users-admin.grant',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('DELETE /admin/users/{userId}/admin', {
+    authenticatedRoute('DELETE /admin/users/{userId}/admin', {
       handler: 'functions/routes/admin/users-admin.remove',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('PUT /admin/users/{userId}/active', {
+    authenticatedRoute('PUT /admin/users/{userId}/active', {
       handler: 'functions/routes/admin/users-active.handler',
-      link: [usersTable, userPool, client],
+      link: [usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /schedules', {
+    authenticatedRoute('GET /schedules', {
       handler: 'functions/routes/schedules/schedules-list.handler',
-      link: [schedulesTable, espnGames, usersTable, userPool, client],
+      link: [schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /schedules/{year}/{seasonType}/{week}', {
+    authenticatedRoute('GET /schedules/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/schedules/schedules-get.handler',
-      link: [schedulesTable, espnGames, usersTable, userPool, client],
+      link: [schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('POST /admin/schedules/{year}/{seasonType}/{week}', {
+    authenticatedRoute('POST /admin/schedules/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/admin/schedules-insert.handler',
-      link: [schedulesTable, espnGames, usersTable, userPool, client],
+      link: [schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('PUT /admin/schedules/{year}/{seasonType}/{week}', {
+    authenticatedRoute('PUT /admin/schedules/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/admin/schedules-update.handler',
-      link: [schedulesTable, espnGames, usersTable, userPool, client],
+      link: [schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /submissions/{year}/{seasonType}', {
+    authenticatedRoute('GET /submissions/{year}/{seasonType}', {
       handler: 'functions/routes/submissions/submissions-list.handler',
-      link: [picksTable, usersTable, userPool, client],
+      link: [picksAccess, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /submissions/{year}/{seasonType}/{week}', {
+    authenticatedRoute('GET /submissions/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/submissions/submissions-get.handler',
-      link: [picksTable, usersTable, userPool, client],
+      link: [picksAccess, usersTable, cognitoAuth],
     });
 
-    userApi.route('PUT /submissions/{year}/{seasonType}/{week}', {
+    authenticatedRoute('PUT /submissions/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/submissions/submissions-put.handler',
-      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+      permissions: [{ actions: ['dynamodb:PutItem'], resources: [picksTable.arn] }],
+      link: [picksAccess, schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /results/{year}', {
+    authenticatedRoute('GET /results/{year}', {
       handler: 'functions/routes/results/season-results-get.handler',
-      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+      link: [picksAccess, schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /results/{year}/{week}', {
+    authenticatedRoute('GET /results/{year}/{week}', {
       handler: 'functions/routes/results/results-get.handler',
-      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+      link: [picksAccess, schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /pots/{year}', {
+    authenticatedRoute('GET /pots/{year}', {
       handler: 'functions/routes/results/pots-get.handler',
-      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+      link: [picksAccess, schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /playoffs/{year}', {
+    authenticatedRoute('GET /playoffs/{year}', {
       handler: 'functions/routes/results/playoff-results-get.handler',
-      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+      link: [picksAccess, schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /playoffs/{year}/{week}/budget', {
+    authenticatedRoute('GET /playoffs/{year}/{week}/budget', {
       handler: 'functions/routes/submissions/playoff-budget-get.handler',
-      link: [picksTable, schedulesTable, espnGames, usersTable, userPool, client],
+      link: [picksAccess, schedulesTable, espnGames, usersTable, cognitoAuth],
     });
 
-    userApi.route('GET /admin/submissions/{year}/{seasonType}/{week}', {
+    authenticatedRoute('GET /admin/submissions/{year}/{seasonType}/{week}', {
       handler: 'functions/routes/admin/submissions-get.handler',
-      link: [picksTable, usersTable, userPool, client],
+      link: [picksAccess, usersTable, cognitoAuth],
     });
 
     // ── Public games API (no auth) ───────────────────────────────────────────
@@ -285,12 +328,12 @@ export default $config({
 
     gamesApi.route('GET /espn/games', {
       handler: 'functions/routes/espn/espn-get.listHandler',
-      link: [espnGames],
+      link: [espnRead],
     });
 
     gamesApi.route('GET /espn/games/{gameId}', {
       handler: 'functions/routes/espn/espn-get.getHandler',
-      link: [espnGames],
+      link: [espnRead],
     });
 
     // ── Static site (frontend) ───────────────────────────────────────────────
@@ -306,7 +349,6 @@ export default $config({
       },
       environment: {
         VITE_USER_POOL_ID: userPool.id,
-        VITE_IDENTITY_POOL_ID: identityPool.id,
         VITE_USER_POOL_CLIENT_ID: client.id,
         VITE_USER_API_URL: userApi.url,
         VITE_ESPN_API_URL: gamesApi.url,

@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   signIn,
@@ -15,8 +16,31 @@ import { AuthContext, type SignUpAttributes } from './AuthContext';
 import { keys } from '@/app/API/queryKeys';
 import { getMe } from '@/app/API/userFunctions';
 
+function clearPickDrafts() {
+  try {
+    for (let index = sessionStorage.length - 1; index >= 0; index--) {
+      const key = sessionStorage.key(index);
+      if (key?.startsWith('regular-picks:') || key?.startsWith('playoff-picks:')) sessionStorage.removeItem(key);
+    }
+  } catch {
+    // Browser storage can be disabled.
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const client = useQueryClient();
+  const authChannelRef = useRef<BroadcastChannel | null>(null);
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel('sunday-school-auth');
+    authChannelRef.current = channel;
+    channel.onmessage = () => {
+      clearPickDrafts();
+      window.location.reload();
+    };
+    return () => channel.close();
+  }, []);
+
   const profile = useQuery({
     queryKey: keys.profile,
     queryFn: async ({ signal }) => {
@@ -31,6 +55,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     mutationFn: async ({ email, password }: { email: string; password: string }) => {
       const result = await signIn({ username: email, password });
       if (result.isSignedIn) {
+        clearPickDrafts();
         try {
           await client.cancelQueries({ queryKey: keys.profile });
           await client.fetchQuery({ queryKey: keys.profile, queryFn: ({ signal }) => getMe(signal), staleTime: 0 });
@@ -38,6 +63,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await signOut();
           client.setQueryData(keys.profile, null);
           throw error;
+        } finally {
+          authChannelRef.current?.postMessage(null);
         }
       }
       return result;
@@ -82,6 +109,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = useMutation({
     mutationFn: async () => {
       await signOut();
+      clearPickDrafts();
+      authChannelRef.current?.postMessage(null);
       await client.cancelQueries();
       client.setQueryData(keys.profile, null);
       client.removeQueries({

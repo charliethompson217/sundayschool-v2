@@ -12,8 +12,7 @@ const { mockVerify, mockGetUserByEmail, mockCreateUser } = vi.hoisted(() => ({
 vi.mock('sst', () => ({
   Resource: {
     UsersTable: { name: 'test-users' },
-    UserPool: { id: 'test-pool' },
-    WebClient: { id: 'test-client' },
+    CognitoAuth: { userPoolId: 'test-pool', clientId: 'test-client' },
   },
 }));
 
@@ -23,13 +22,16 @@ vi.mock('aws-jwt-verify', () => ({
   },
 }));
 
-vi.mock('../../db/users/users', () => ({ getUserByEmail: mockGetUserByEmail }));
+vi.mock('../../db/users/users', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/users/users')>()),
+  getUserByEmail: mockGetUserByEmail,
+}));
 vi.mock('../../db/users/signup', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../db/users/signup')>()),
   createUser: mockCreateUser,
 }));
 
-import { extractBearerToken, withAuth } from './cognito-auth';
+import { extractBearerToken, withAdmin, withAuth } from './cognito-auth';
 import { SignupUnavailableError } from '../../db/users/signup';
 
 const mockUser = {
@@ -110,8 +112,8 @@ describe('withAuth', () => {
   });
 
   it('calls the inner handler with the resolved user', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true });
-    mockGetUserByEmail.mockResolvedValueOnce(mockUser);
+    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true, sub: 'cognito-1' });
+    mockGetUserByEmail.mockResolvedValueOnce({ ...mockUser, cognitoSub: 'cognito-1' });
     const inner = vi.fn().mockResolvedValue({ statusCode: 200, body: '{}' });
     const handler = withAuth(inner);
     await handler(makeEvent('Bearer valid-token'));
@@ -120,8 +122,8 @@ describe('withAuth', () => {
 
   it('allows inactive players through authentication for read-only access', async () => {
     const player = { ...mockUser, isActive: false };
-    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true });
-    mockGetUserByEmail.mockResolvedValueOnce(player);
+    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true, sub: 'cognito-1' });
+    mockGetUserByEmail.mockResolvedValueOnce({ ...player, cognitoSub: 'cognito-1' });
     const inner = vi.fn().mockResolvedValue({ statusCode: 200, body: '{}' });
     const handler = withAuth(inner);
     await handler(makeEvent('Bearer valid-token'));
@@ -129,8 +131,13 @@ describe('withAuth', () => {
   });
 
   it('returns 403 when a non-player account is inactive', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true });
-    mockGetUserByEmail.mockResolvedValueOnce({ ...mockUser, isActive: false, isPlayer: false });
+    mockVerify.mockResolvedValueOnce({ email: 'user@test.com', email_verified: true, sub: 'cognito-1' });
+    mockGetUserByEmail.mockResolvedValueOnce({
+      ...mockUser,
+      cognitoSub: 'cognito-1',
+      isActive: false,
+      isPlayer: false,
+    });
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
     const res = (await handler(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
     expect(res.statusCode).toBe(403);
@@ -140,11 +147,12 @@ describe('withAuth', () => {
     mockVerify.mockResolvedValueOnce({
       email: 'new@test.com',
       email_verified: true,
+      sub: 'cognito-1',
       given_name: 'New',
       family_name: 'User',
     });
     mockGetUserByEmail.mockResolvedValueOnce(null);
-    mockCreateUser.mockResolvedValueOnce({ ...mockUser, email: 'new@test.com' });
+    mockCreateUser.mockResolvedValueOnce({ ...mockUser, cognitoSub: 'cognito-1', email: 'new@test.com' });
     const inner = vi.fn().mockResolvedValue({ statusCode: 200, body: '{}' });
     const handler = withAuth(inner);
     await handler(makeEvent('Bearer valid-token'));
@@ -153,16 +161,20 @@ describe('withAuth', () => {
   });
 
   it('falls back to email prefix as username during safety-net creation', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@example.com', email_verified: true });
+    mockVerify.mockResolvedValueOnce({ email: 'new@example.com', email_verified: true, sub: 'cognito-1' });
     mockGetUserByEmail.mockResolvedValueOnce(null);
-    mockCreateUser.mockResolvedValueOnce({ ...mockUser, email: 'new@example.com' });
+    mockCreateUser.mockResolvedValueOnce({ ...mockUser, cognitoSub: 'cognito-1', email: 'new@example.com' });
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
     await handler(makeEvent('Bearer valid-token'));
-    expect(mockCreateUser).toHaveBeenCalledWith('test-users', expect.objectContaining({ username: 'new' }));
+    expect(mockCreateUser).toHaveBeenCalledWith(
+      'test-users',
+      expect.objectContaining({ username: 'new' }),
+      'cognito-1',
+    );
   });
 
   it('returns 403 when safety-net user creation fails', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: true });
+    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: true, sub: 'cognito-1' });
     mockGetUserByEmail.mockResolvedValueOnce(null);
     mockCreateUser.mockRejectedValueOnce(new Error('DB failure'));
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
@@ -171,7 +183,7 @@ describe('withAuth', () => {
   });
 
   it('denies an authenticated Cognito account whose signup was never approved', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: true });
+    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: true, sub: 'cognito-1' });
     mockGetUserByEmail.mockResolvedValueOnce(null);
     mockCreateUser.mockRejectedValueOnce(new SignupUnavailableError('This account has no approved signup.'));
     const inner = vi.fn();
@@ -180,8 +192,30 @@ describe('withAuth', () => {
     expect(inner).not.toHaveBeenCalled();
   });
 
+  it('rejects a different Cognito subject for a bound profile', async () => {
+    mockVerify.mockResolvedValueOnce({ email: mockUser.email, email_verified: true, sub: 'other-subject' });
+    mockGetUserByEmail.mockResolvedValueOnce({ ...mockUser, cognitoSub: 'cognito-1' });
+    const inner = vi.fn();
+    const response = await withAuth(inner)(makeEvent('Bearer valid-token'));
+    expect(response).toMatchObject({ statusCode: 403 });
+    expect(inner).not.toHaveBeenCalled();
+  });
+
+  it('keeps admin access when an admin stops participating as a player', async () => {
+    mockVerify.mockResolvedValueOnce({ email: mockUser.email, email_verified: true, sub: 'cognito-1' });
+    mockGetUserByEmail.mockResolvedValueOnce({
+      ...mockUser,
+      cognitoSub: 'cognito-1',
+      isAdmin: true,
+      isActive: false,
+    });
+    const inner = vi.fn().mockResolvedValue({ statusCode: 200 });
+    expect(await withAdmin(inner)(makeEvent('Bearer valid-token'))).toMatchObject({ statusCode: 200 });
+    expect(inner).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ isActive: false, isAdmin: true }));
+  });
+
   it('does not look up or create a profile for an unverified email', async () => {
-    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: false });
+    mockVerify.mockResolvedValueOnce({ email: 'new@test.com', email_verified: false, sub: 'cognito-1' });
     const handler = withAuth(async () => ({ statusCode: 200, body: '{}' }));
     const res = (await handler(makeEvent('Bearer valid-token'))) as APIGatewayProxyStructuredResultV2;
     expect(res.statusCode).toBe(401);

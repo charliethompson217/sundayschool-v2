@@ -1,5 +1,6 @@
-import { DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
-import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
+import { randomUUID } from 'node:crypto';
+import { GetCommand, QueryCommand, ScanCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 
 import { buildWeekPk, getDocClient, queryAll, queryByYear } from '../client';
 import {
@@ -200,44 +201,60 @@ export async function insertWeek(
   gameItems: ScheduleGameRecord[],
 ): Promise<void> {
   try {
-    await getDocClient().send(
-      new PutCommand({
-        TableName: tableName,
-        Item: metaItem,
-        ConditionExpression: 'attribute_not_exists(pk) AND attribute_not_exists(sk)',
-      }),
-    );
+    await saveWeekSchedule(tableName, metaItem, gameItems, null, []);
   } catch (err) {
-    if (err instanceof ConditionalCheckFailedException) {
+    if (
+      err instanceof TransactionCanceledException &&
+      err.CancellationReasons?.[0]?.Code === 'ConditionalCheckFailed'
+    ) {
       throw new Error('WEEK_EXISTS');
     }
     throw err;
   }
-
-  for (const game of gameItems) {
-    await getDocClient().send(new PutCommand({ TableName: tableName, Item: game }));
-  }
 }
 
-// Replace META and full game set for a week.
-// Games not present in newGameItems are deleted; new/updated games are upserted.
+// Replace the settings and lineup together, conditional on the revision the caller validated.
 export async function updateWeek(
   tableName: string,
   metaItem: WeekMetaRecord,
   newGameItems: ScheduleGameRecord[],
+  previous: WeekMetaRecord,
+  existingGames: readonly ScheduleGameRecord[],
 ): Promise<void> {
-  await getDocClient().send(new PutCommand({ TableName: tableName, Item: metaItem }));
+  await saveWeekSchedule(tableName, metaItem, newGameItems, previous, existingGames);
+}
 
-  const existingGames = await getWeekGames(tableName, metaItem.year, metaItem.season_type, metaItem.week);
-
-  const newSkSet = new Set(newGameItems.map((g) => g.sk));
-  const toDelete = existingGames.filter((g) => !newSkSet.has(g.sk));
-
-  for (const game of toDelete) {
-    await getDocClient().send(new DeleteCommand({ TableName: tableName, Key: { pk: metaItem.pk, sk: game.sk } }));
-  }
-
-  for (const game of newGameItems) {
-    await getDocClient().send(new PutCommand({ TableName: tableName, Item: game }));
-  }
+export async function saveWeekSchedule(
+  tableName: string,
+  meta: WeekMetaRecord,
+  games: readonly ScheduleGameRecord[],
+  previous: WeekMetaRecord | null,
+  previousGames: readonly ScheduleGameRecord[],
+) {
+  const version = previous?.schedule_config_version;
+  const gameKeys = new Set(games.map((game) => game.sk));
+  await getDocClient().send(
+    new TransactWriteCommand({
+      TransactItems: [
+        {
+          Put: {
+            TableName: tableName,
+            Item: { ...meta, schedule_config_version: randomUUID() },
+            ConditionExpression: previous
+              ? `is_published = :published AND ${version ? 'schedule_config_version = :version' : 'attribute_not_exists(schedule_config_version)'}`
+              : 'attribute_not_exists(pk)',
+            ExpressionAttributeValues: previous
+              ? { ':published': previous.is_published, ...(version && { ':version': version }) }
+              : undefined,
+          },
+        },
+        ...games.map((game) => ({ Put: { TableName: tableName, Item: game } })),
+        ...previousGames
+          .filter((game) => !gameKeys.has(game.sk))
+          .map(({ pk, sk }) => ({
+            Delete: { TableName: tableName, Key: { pk, sk } },
+          })),
+      ],
+    }),
+  );
 }

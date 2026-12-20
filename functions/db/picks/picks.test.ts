@@ -7,7 +7,7 @@ import { buildPlayoffPicksItem, buildRegularSeasonPicksItem, saveUserPicks } fro
 const mockSend = vi.hoisted(() => vi.fn());
 vi.mock('../client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../client')>()),
-  getDocClient: () => ({ send: mockSend }),
+  getSubmissionClient: () => ({ send: mockSend }),
 }));
 
 const regular = buildRegularSeasonPicksItem('player-1', '2025', '2', '1', { rankedPicks: [], filedPicks: [] });
@@ -45,6 +45,29 @@ describe('saveUserPicks', () => {
     expect(input.TransactItems?.[1].Put).toMatchObject({
       ConditionExpression: 'submitted_at = :previous',
       ExpressionAttributeValues: { ':previous': 'previous-version' },
+    });
+  });
+
+  it('rejects a pick write when the schedule changes before the transaction commits', async () => {
+    mockSend.mockRejectedValueOnce(
+      new TransactionCanceledException({
+        $metadata: {},
+        message: 'Schedule changed',
+        CancellationReasons: [{ Code: 'None' }, { Code: 'None' }, { Code: 'ConditionalCheckFailed' }],
+      }),
+    );
+    await expect(
+      saveUserPicks('picks', 'users', regular, 'previous-version', {
+        tableName: 'schedules',
+        version: 'schedule-1',
+      }),
+    ).resolves.toBe('schedule-changed');
+    const { input } = mockSend.mock.calls[0][0] as TransactWriteCommand;
+    expect(input.TransactItems?.[2].ConditionCheck).toMatchObject({
+      TableName: 'schedules',
+      Key: { pk: regular.sk, sk: 'META' },
+      ConditionExpression: 'is_published = :published AND schedule_config_version = :version',
+      ExpressionAttributeValues: { ':published': true, ':version': 'schedule-1' },
     });
   });
 

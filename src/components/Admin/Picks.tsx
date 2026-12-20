@@ -376,6 +376,8 @@ export default function Picks() {
         ? [
             {
               ...record.picks,
+              rankedPicks:
+                record.picks.rankLineupVersion === weekDetail.meta.rank_lineup_version ? record.picks.rankedPicks : [],
               name: getUserName(userId, record.archived_username),
               teamName: record.archived_username ?? userById[userId]?.username ?? userId,
             },
@@ -460,7 +462,11 @@ export default function Picks() {
                 <RegularPicksCard
                   key={userId}
                   name={name}
-                  rankedPicks={record.picks.rankedPicks}
+                  rankedPicks={
+                    record.picks.rankLineupVersion === weekDetail?.meta.rank_lineup_version
+                      ? record.picks.rankedPicks
+                      : []
+                  }
                   filedPicks={record.picks.filedPicks}
                   submittedAt={record.submitted_at}
                 />

@@ -13,6 +13,10 @@ describe('json', () => {
     expect(res.headers?.['Content-Type']).toBe('application/json');
   });
 
+  it('keeps authenticated responses out of browser and intermediary caches', () => {
+    expect(json(200, {})).toMatchObject({ headers: { 'Cache-Control': 'no-store' } });
+  });
+
   it('serializes the body to a JSON string', () => {
     const res = json(404, { error: 'Not found' }) as { body: string };
     expect(JSON.parse(res.body)).toEqual({ error: 'Not found' });

@@ -46,7 +46,13 @@ export const PlayoffGameInputSchema = GameBaseInputSchema.extend({
 
 export const RegularWeekBodySchema = z.object({
   meta: RegularMetaInputSchema,
-  games: z.array(RegularGameInputSchema),
+  games: z
+    .array(RegularGameInputSchema)
+    .max(32)
+    .refine(
+      (games) => new Set(games.map(({ game_id }) => game_id)).size === games.length,
+      'The schedule must contain distinct games',
+    ),
 });
 
 export const PlayoffWeekBodySchema = z.object({
@@ -75,6 +81,7 @@ const WeekMetaPayloadSchema = z.object({
   is_published: z.boolean(),
   submission_opens_at: z.string().nullable(),
   submission_closes_at: z.string(),
+  rank_lineup_version: z.string().optional(),
   notes: z.string().nullable().optional(),
   round_name: z.string().optional(),
   allow_straight_bets: z.boolean().optional(),
@@ -111,6 +118,7 @@ const ArchivedWeekScoringSchema = z.object({
 
 /** Stored DynamoDB META item (GSI keys always present). */
 export const WeekMetaRecordSchema = WeekMetaDynamoKeySchema.merge(WeekMetaPayloadSchema).extend({
+  schedule_config_version: z.string().optional(),
   playoff_config_version: z.string().optional(),
   archived_scoring: ArchivedWeekScoringSchema.optional(),
 });

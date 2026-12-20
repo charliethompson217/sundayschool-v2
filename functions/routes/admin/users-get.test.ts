@@ -28,8 +28,7 @@ const { mockUser, mockGetAllUsers, mockSetAdmin, mockSetPlayerActive, mockVerify
 vi.mock('sst', () => ({
   Resource: {
     UsersTable: { name: 'test-users' },
-    UserPool: { id: 'test-pool' },
-    WebClient: { id: 'test-client' },
+    CognitoAuth: { userPoolId: 'test-pool', clientId: 'test-client' },
   },
 }));
 
@@ -37,8 +36,9 @@ vi.mock('aws-jwt-verify', () => ({
   CognitoJwtVerifier: { create: () => ({ verify: mockVerify }) },
 }));
 
-vi.mock('../../db/users/users', () => ({
-  getUserByEmail: async () => mockUser,
+vi.mock('../../db/users/users', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../db/users/users')>()),
+  getUserByEmail: async () => ({ ...mockUser, cognitoSub: 'admin-subject' }),
   getAllUsers: mockGetAllUsers,
   setAdmin: mockSetAdmin,
   setPlayerActive: mockSetPlayerActive,
@@ -49,7 +49,7 @@ import { grant, remove } from './users-admin';
 import { handler as changeActive } from './users-active';
 
 function makeEvent(): APIGatewayProxyEventV2 {
-  mockVerify.mockResolvedValue({ email: mockUser.email, email_verified: true });
+  mockVerify.mockResolvedValue({ email: mockUser.email, email_verified: true, sub: 'admin-subject' });
   return {
     headers: { authorization: 'Bearer mock-token' },
     pathParameters: {},

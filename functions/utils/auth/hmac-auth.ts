@@ -13,7 +13,7 @@ const REPLAY_WINDOW_SECS = 300; // 5 minutes
  *  3. The signature matches (constant-time comparison)
  */
 export function verifyHmacSignature(rawBody: string, timestamp: string, signature: string, secret: string): boolean {
-  if (!timestamp || !signature || !secret) return false;
+  if (!/^\d{1,12}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature) || !secret) return false;
 
   const ts = Number(timestamp);
   if (!Number.isFinite(ts)) return false;
@@ -22,8 +22,6 @@ export function verifyHmacSignature(rawBody: string, timestamp: string, signatur
   if (Math.abs(nowSecs - ts) > REPLAY_WINDOW_SECS) return false;
 
   const expected = createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex');
-
-  if (signature.length !== expected.length) return false;
 
   return timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
 }

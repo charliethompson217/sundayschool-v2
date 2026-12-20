@@ -54,6 +54,7 @@ export function weekDetailToWeekLineup(detail: WeekDetail): WeekLineup | null {
     week: parseInt(meta.week, 10),
     kickoff,
     scheduledMatchups,
+    rankLineupVersion: meta.rank_lineup_version,
   };
 }
 

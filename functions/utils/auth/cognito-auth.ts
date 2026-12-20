@@ -3,7 +3,7 @@ import type { APIGatewayProxyEventV2, APIGatewayProxyResultV2 } from 'aws-lambda
 import { Resource } from 'sst';
 
 import { createUser, signupProfile, SignupUnavailableError } from '../../db/users/signup';
-import { getUserByEmail } from '../../db/users/users';
+import { bindCognitoAccount, getUserByEmail } from '../../db/users/users';
 import type { User } from '@/types/users';
 import { json } from '../http';
 
@@ -14,9 +14,9 @@ let _verifier: ReturnType<typeof CognitoJwtVerifier.create> | undefined;
 function getVerifier() {
   if (!_verifier) {
     _verifier = CognitoJwtVerifier.create({
-      userPoolId: Resource.UserPool.id,
+      userPoolId: Resource.CognitoAuth.userPoolId,
       tokenUse: 'id',
-      clientId: Resource.WebClient.id,
+      clientId: Resource.CognitoAuth.clientId,
     });
   }
   return _verifier;
@@ -42,7 +42,7 @@ export function extractBearerToken(authHeader: string | undefined): string | nul
 //   2. Verify the Cognito ID token signature + expiry
 //   3. Decode the verified email claim (email is always present — users must
 //      verify it before the PostConfirmation trigger creates their record)
-//   4. Look up the user in DynamoDB by email
+//   4. Look up the user in DynamoDB by email and verify the immutable Cognito subject
 //   5. Inject user into handler; short-circuit with 401/403 on any failure
 //
 // Safety net: if the PostConfirmation trigger failed and no user record exists,
@@ -58,12 +58,22 @@ export function withAuth(handler: AuthedHandler) {
     }
 
     let email: string;
+    let sub: string;
     let cognitoAttrs: Record<string, unknown>;
 
     try {
       const payload = await getVerifier().verify(token);
-      email = (payload.email as string | undefined) ?? '';
-      if (!email || payload.email_verified !== true) throw new Error('No verified email claim in token');
+      if (
+        typeof payload.email !== 'string' ||
+        !payload.email ||
+        payload.email_verified !== true ||
+        typeof payload.sub !== 'string' ||
+        !payload.sub
+      ) {
+        throw new Error('Missing account identity in token');
+      }
+      email = payload.email;
+      sub = payload.sub;
       cognitoAttrs = payload as Record<string, unknown>;
     } catch {
       return json(401, { error: 'Invalid or expired token' });
@@ -75,7 +85,7 @@ export function withAuth(handler: AuthedHandler) {
     // Safety-net: PostConfirmation trigger may have failed on initial sign-up.
     if (!user) {
       try {
-        user = await createUser(tableName, signupProfile(email, cognitoAttrs));
+        user = await createUser(tableName, signupProfile(email, cognitoAttrs), sub);
 
         console.warn('cognito-auth: created missing user record via safety-net', { email });
       } catch (err) {
@@ -85,11 +95,16 @@ export function withAuth(handler: AuthedHandler) {
       }
     }
 
-    if (!user.isActive && !user.isPlayer) {
+    const account =
+      user.email.toLowerCase() === email.toLowerCase() ? await bindCognitoAccount(tableName, user, sub) : null;
+    if (!account) return json(403, { error: 'Account identity does not match' });
+    const { cognitoSub: _, ...profile } = account;
+
+    if (!profile.isActive && !profile.isPlayer) {
       return json(403, { error: 'Account is inactive' });
     }
 
-    return handler(event, user);
+    return handler(event, profile);
   };
 }
 

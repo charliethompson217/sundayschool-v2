@@ -74,10 +74,10 @@ To open signup to anyone, leave **Allow new signups** on and turn off **Require 
 ### Regular season
 
 1. Open **Admin → Schedule**, select the season and week, and review the draft created from ESPN data.
-2. Configure which games count for Rank or File, add holiday tags where appropriate, and set the submission window. Publish the week to make it available in **Submit Picks**.
-3. The Rank deadline is the earlier of the configured close time and the first Rank kickoff. Each File game has its own kickoff deadline. Players who open a form before its deadline and keep it open have up to 10 minutes after the deadline to submit. Picks remain private during that grace period.
+2. Configure which games count for Rank or File, add holiday tags where appropriate, and set the submission window. Publishing makes the week available in **Submit Picks**. New ESPN games appear in the admin schedule as unused. Admins can adjust the window or Rank lineup before the Rank deadline and change a File game's inclusion before its kickoff. A Rank lineup change requires players to resubmit Rank picks. Existing File picks for games that remain in File still count.
+3. The Rank deadline is the earlier of the configured close time and the first Rank kickoff. Each File game has its own kickoff deadline. The server accepts picks until 10 minutes after the applicable deadline. To use the grace period in the app, open the form before the deadline and keep it open. If ESPN reports a later kickoff for a game, the original cutoff still applies.
 
-**Results** includes the Weekly Leaderboard, Season Leaderboard, Weekly Picks, and Playoffs views. The API recalculates scores from the published schedule, saved picks, and available finals whenever it serves results. Edits to past picks appear on refresh once DynamoDB's index reflects the update. Season standings apply missed Rank credit to gaps between a player's first and most recent recorded submissions.
+**Results** includes the Weekly Leaderboard, Season Leaderboard, Weekly Picks, and Playoffs views. The API recalculates scores from the published schedule, saved picks, and available finals whenever it serves results. Pool members see others’ picks only after the applicable grace period. Admins can see live picks in **Admin → Picks**, including admins whose player status is inactive. Season standings apply missed Rank credit to gaps between a player's first and most recent recorded submissions.
 
 ### Playoffs
 

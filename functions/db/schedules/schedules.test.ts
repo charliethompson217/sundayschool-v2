@@ -1,3 +1,5 @@
+import { TransactionCanceledException } from '@aws-sdk/client-dynamodb';
+import type { TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // ── Mocks (hoisted before imports) ───────────────────────────────────────────
@@ -15,7 +17,8 @@ const { MockConditionalCheckFailedException, mockSend } = vi.hoisted(() => {
   };
 });
 
-vi.mock('@aws-sdk/client-dynamodb', () => ({
+vi.mock('@aws-sdk/client-dynamodb', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@aws-sdk/client-dynamodb')>()),
   DynamoDBClient: class MockDynamoDBClient {},
   ConditionalCheckFailedException: MockConditionalCheckFailedException,
 }));
@@ -34,7 +37,7 @@ vi.mock('@aws-sdk/lib-dynamodb', () => {
     GetCommand: makeCmd(),
     QueryCommand: makeCmd(),
     ScanCommand: makeCmd(),
-    DeleteCommand: makeCmd(),
+    TransactWriteCommand: makeCmd(),
     UpdateCommand: makeCmd(),
   };
 });
@@ -56,6 +59,14 @@ import { upsertScheduleFromEspn } from './upsert-from-espn';
 import type { ScheduleUpsertGame } from '@/types/espn';
 
 const TABLE = 'test-schedules';
+
+function conditionFailed() {
+  return new TransactionCanceledException({
+    $metadata: {},
+    message: 'Conditional check failed',
+    CancellationReasons: [{ Code: 'ConditionalCheckFailed' }],
+  });
+}
 
 // ── Key builders ──────────────────────────────────────────────────────────────
 
@@ -239,39 +250,18 @@ describe('insertWeek', () => {
     include_in_file: true,
   });
 
-  it('writes META with ConditionExpression then games without', async () => {
+  it('atomically creates META and the games', async () => {
     await insertWeek(TABLE, meta, [game]);
-
-    expect(mockSend).toHaveBeenCalledTimes(2);
-
-    const metaCmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
-    expect(metaCmd.input.TableName).toBe(TABLE);
-    expect((metaCmd.input.Item as Record<string, unknown>).sk).toBe('META');
-    expect(metaCmd.input.ConditionExpression).toBe('attribute_not_exists(pk) AND attribute_not_exists(sk)');
-
-    const gameCmd = mockSend.mock.calls[1][0] as { input: Record<string, unknown> };
-    expect(gameCmd.input.TableName).toBe(TABLE);
-    expect((gameCmd.input.Item as Record<string, unknown>).game_id).toBe('401547417');
-    expect(gameCmd.input.ConditionExpression).toBeUndefined();
-  });
-
-  it('writes multiple games in order', async () => {
-    const game2 = buildGameItem('2024', '2', '1', {
-      game_id: '401547418',
-      include_in_rank: true,
-      include_in_file: true,
-    });
-    await insertWeek(TABLE, meta, [game, game2]);
-    expect(mockSend).toHaveBeenCalledTimes(3);
-  });
-
-  it('writes no game calls when games array is empty', async () => {
-    await insertWeek(TABLE, meta, []);
     expect(mockSend).toHaveBeenCalledTimes(1);
+    const { input } = mockSend.mock.calls[0][0] as TransactWriteCommand;
+    expect(input.TransactItems).toMatchObject([
+      { Put: { TableName: TABLE, Item: { sk: 'META' }, ConditionExpression: 'attribute_not_exists(pk)' } },
+      { Put: { TableName: TABLE, Item: game } },
+    ]);
   });
 
   it('throws WEEK_EXISTS when META conditional check fails', async () => {
-    mockSend.mockRejectedValueOnce(new MockConditionalCheckFailedException());
+    mockSend.mockRejectedValueOnce(conditionFailed());
     await expect(insertWeek(TABLE, meta, [])).rejects.toThrow('WEEK_EXISTS');
   });
 
@@ -300,67 +290,26 @@ describe('updateWeek', () => {
     include_in_file: true,
   });
 
-  it('puts META without a ConditionExpression (unconditional replace)', async () => {
-    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [] });
-    await updateWeek(TABLE, meta, []);
+  it('publishes only the draft version that was read and replaces its lineup atomically', async () => {
+    const oldGame = { ...newGame, sk: 'GAME#old-game', game_id: 'old-game' };
+    await updateWeek(TABLE, meta, [newGame], { ...meta, is_published: false, schedule_config_version: 'draft-1' }, [
+      oldGame,
+      newGame,
+    ]);
 
-    const metaCmd = mockSend.mock.calls[0][0] as { input: Record<string, unknown> };
-    expect(metaCmd.input.ConditionExpression).toBeUndefined();
-    expect((metaCmd.input.Item as Record<string, unknown>).sk).toBe('META');
-  });
-
-  it('upserts new games after the query', async () => {
-    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [] });
-    await updateWeek(TABLE, meta, [newGame]);
-
-    expect(mockSend).toHaveBeenCalledTimes(3);
-    const gameCmd = mockSend.mock.calls[2][0] as { input: Record<string, unknown> };
-    expect((gameCmd.input.Item as Record<string, unknown>).game_id).toBe('new-game');
-  });
-
-  it('deletes games removed from the set', async () => {
-    const removedGame = {
-      pk: meta.pk,
-      sk: 'GAME#old-game',
-      year: '2024',
-      season_type: '2',
-      week: '1',
-      game_id: 'old-game',
-    };
-    mockSend
-      .mockResolvedValueOnce({})
-      .mockResolvedValueOnce({ Items: [removedGame] })
-      .mockResolvedValueOnce({})
-      .mockResolvedValueOnce({});
-
-    await updateWeek(TABLE, meta, [newGame]);
-
-    expect(mockSend).toHaveBeenCalledTimes(4);
-    const deleteCmd = mockSend.mock.calls[2][0] as { input: Record<string, unknown> };
-    expect((deleteCmd.input.Key as Record<string, string>).sk).toBe('GAME#old-game');
-  });
-
-  it('keeps games present in both old and new sets', async () => {
-    const keepGame = buildGameItem('2024', '2', '1', {
-      game_id: 'keep-me',
-      include_in_rank: true,
-      include_in_file: true,
-    });
-    const existingKeep = {
-      pk: meta.pk,
-      sk: 'GAME#keep-me',
-      year: '2024',
-      season_type: '2',
-      week: '1',
-      game_id: 'keep-me',
-    };
-    mockSend.mockResolvedValueOnce({}).mockResolvedValueOnce({ Items: [existingKeep] });
-
-    await updateWeek(TABLE, meta, [keepGame]);
-
-    expect(mockSend).toHaveBeenCalledTimes(3);
-    const calls = mockSend.mock.calls.map((c) => (c[0] as { input: Record<string, unknown> }).input);
-    expect(calls.some((inp) => 'Key' in inp && !('Item' in inp))).toBe(false);
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    const { input } = mockSend.mock.calls[0][0] as TransactWriteCommand;
+    expect(input.TransactItems).toMatchObject([
+      {
+        Put: {
+          Item: { is_published: true },
+          ConditionExpression: 'is_published = :published AND schedule_config_version = :version',
+          ExpressionAttributeValues: { ':published': false, ':version': 'draft-1' },
+        },
+      },
+      { Put: { Item: newGame } },
+      { Delete: { Key: { pk: oldGame.pk, sk: oldGame.sk } } },
+    ]);
   });
 });
 
@@ -541,7 +490,7 @@ describe('upsertScheduleFromEspn', () => {
   });
 
   it('silently skips a game that already exists', async () => {
-    mockSend.mockResolvedValueOnce({}).mockRejectedValueOnce(new MockConditionalCheckFailedException());
+    mockSend.mockResolvedValueOnce({}).mockRejectedValueOnce(conditionFailed());
     await expect(upsertScheduleFromEspn(TABLE, [makeGame()])).resolves.toBeUndefined();
   });
 });

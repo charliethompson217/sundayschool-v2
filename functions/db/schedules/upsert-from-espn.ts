@@ -1,5 +1,6 @@
-import { PutCommand } from '@aws-sdk/lib-dynamodb';
-import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
+import { randomUUID } from 'node:crypto';
+import { PutCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { ConditionalCheckFailedException, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 
 import { buildWeekPk, getDocClient } from '../client';
 import { buildScheduleGameSk, buildScheduleGsi1pk, buildScheduleGsi1sk } from './schedules';
@@ -93,8 +94,7 @@ export function deriveSpecialTag(game: Pick<ScheduleUpsertGame, 'start_time'>): 
 //   • META: only written when the record does not yet exist (is_published stays
 //     untouched once set; submission windows, notes, playoff config etc. are
 //     never overwritten).
-//   • GAME: same conditional-put strategy — once an admin has touched a game
-//     record it is left alone.
+//   • GAME: add missing games to drafts only, advancing the draft revision.
 
 export async function upsertScheduleFromEspn(tableName: string, games: ScheduleUpsertGame[]): Promise<void> {
   if (games.length === 0) return;
@@ -164,15 +164,33 @@ export async function upsertScheduleFromEspn(tableName: string, games: ScheduleU
 
     try {
       await getDocClient().send(
-        new PutCommand({
-          TableName: tableName,
-          Item: gameBase,
-          ConditionExpression: 'attribute_not_exists(pk) AND attribute_not_exists(sk)',
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Update: {
+                TableName: tableName,
+                Key: { pk, sk: 'META' },
+                ConditionExpression: 'is_published = :draft',
+                UpdateExpression: 'SET schedule_config_version = :version',
+                ExpressionAttributeValues: { ':draft': false, ':version': randomUUID() },
+              },
+            },
+            {
+              Put: {
+                TableName: tableName,
+                Item: gameBase,
+                ConditionExpression: 'attribute_not_exists(pk)',
+              },
+            },
+          ],
         }),
       );
     } catch (err) {
-      if (!(err instanceof ConditionalCheckFailedException)) throw err;
-      // Game already configured — leave it as-is
+      if (
+        !(err instanceof TransactionCanceledException) ||
+        !err.CancellationReasons?.some(({ Code }) => Code === 'ConditionalCheckFailed')
+      )
+        throw err;
     }
   }
 }

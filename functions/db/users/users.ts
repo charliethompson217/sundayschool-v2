@@ -2,7 +2,7 @@ import { GetCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/l
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 
 import { getDocClient } from '../client';
-import { UserSchema, type User } from '@/types/users';
+import { AccountSchema, UserSchema, type Account, type User } from '@/types/users';
 
 // ── Key builders ──────────────────────────────────────────────────────────────
 
@@ -16,7 +16,7 @@ export function buildEmailKey(email: string) {
 
 // ── Operations ────────────────────────────────────────────────────────────────
 
-export async function getUserByEmail(tableName: string, email: string): Promise<User | null> {
+export async function getUserByEmail(tableName: string, email: string): Promise<Account | null> {
   const emailKey = buildEmailKey(email);
   const lookup = await getDocClient().send(
     new GetCommand({ TableName: tableName, Key: emailKey, ConsistentRead: true }),
@@ -38,7 +38,7 @@ export async function getUserByEmail(tableName: string, email: string): Promise<
   return typeof id === 'string' ? getUserById(tableName, id) : null;
 }
 
-export async function getUserById(tableName: string, id: string): Promise<User | null> {
+export async function getUserById(tableName: string, id: string): Promise<Account | null> {
   const result = await getDocClient().send(
     new GetCommand({
       TableName: tableName,
@@ -47,7 +47,29 @@ export async function getUserById(tableName: string, id: string): Promise<User |
     }),
   );
 
-  return result.Item ? UserSchema.parse(result.Item) : null;
+  return result.Item ? AccountSchema.parse(result.Item) : null;
+}
+
+/** Bind legacy profiles once, preserving the existing player ID and its picks. */
+export async function bindCognitoAccount(tableName: string, account: Account, sub: string): Promise<Account | null> {
+  if (account.cognitoSub !== undefined) return account.cognitoSub === sub ? account : null;
+  try {
+    const { Attributes } = await getDocClient().send(
+      new UpdateCommand({
+        TableName: tableName,
+        Key: buildUserKey(account.id),
+        ConditionExpression: 'email = :email AND attribute_not_exists(cognitoSub)',
+        UpdateExpression: 'SET cognitoSub = :sub',
+        ExpressionAttributeValues: { ':email': account.email, ':sub': sub },
+        ReturnValues: 'ALL_NEW',
+      }),
+    );
+    return AccountSchema.parse(Attributes);
+  } catch (error) {
+    if (!(error instanceof ConditionalCheckFailedException)) throw error;
+    const current = await getUserById(tableName, account.id);
+    return current?.cognitoSub === sub ? current : null;
+  }
 }
 
 export async function setAdmin(tableName: string, id: string, isAdmin: boolean) {
@@ -104,7 +126,7 @@ export async function setPlayerActive(tableName: string, id: string, isActive: b
       if (!error.Item) return { status: 'not-found' } as const;
       if (error.Item.isPlayer?.BOOL === false) return { status: 'not-player' } as const;
       const user = await getUserById(tableName, id);
-      return user ? ({ status: 'updated', user } as const) : ({ status: 'not-found' } as const);
+      return user ? ({ status: 'updated', user: UserSchema.parse(user) } as const) : ({ status: 'not-found' } as const);
     }
     throw error;
   }

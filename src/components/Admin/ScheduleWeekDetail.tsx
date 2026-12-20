@@ -107,8 +107,8 @@ function metaToFormState(meta: WeekMeta): MetaFormState {
 
 function gameToFormState(game: ScheduleGame): GameFormState {
   return {
-    include_in_rank: game.include_in_rank ?? true,
-    include_in_file: game.include_in_file ?? true,
+    include_in_rank: game.include_in_rank ?? false,
+    include_in_file: game.include_in_file ?? false,
     description: game.description ?? '',
     special_tag: game.special_tag ?? '',
     is_wagerable: game.is_wagerable ?? false,
@@ -157,8 +157,8 @@ function buildSaveBody(
     meta: baseMeta,
     games: games.map((g) => ({
       game_id: g.game_id,
-      include_in_rank: gamesForms[g.game_id]?.include_in_rank ?? true,
-      include_in_file: gamesForms[g.game_id]?.include_in_file ?? true,
+      include_in_rank: gamesForms[g.game_id]?.include_in_rank ?? false,
+      include_in_file: gamesForms[g.game_id]?.include_in_file ?? false,
       description: gamesForms[g.game_id]?.description || null,
       special_tag: gamesForms[g.game_id]?.special_tag || null,
     })),
@@ -197,7 +197,9 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
   const [closesAtError, setClosesAtError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const metaForm = detail ? { ...metaToFormState(detail.meta), ...draft?.meta } : null;
+  const metaForm = detail
+    ? { ...metaToFormState(detail.meta), ...draft?.meta, ...(detail.meta.is_published && { is_published: true }) }
+    : null;
   const gamesForms = Object.fromEntries(
     (detail?.games ?? []).map((game) => [game.game_id, { ...gameToFormState(game), ...draft?.games[game.game_id] }]),
   );
@@ -284,6 +286,10 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
 
   const isPlayoff = detail.meta.kind === 'playoff';
   const locked = isPlayoff && detail.meta.is_published;
+  const rankChanged =
+    !isPlayoff &&
+    detail.meta.is_published &&
+    detail.games.some((game) => Boolean(game.include_in_rank) !== gamesForms[game.game_id].include_in_rank);
   const weekLabel = getWeekLabel(detail.meta);
   const seasonLabel = SEASON_TYPE_LABELS[seasonType] ?? `Season ${seasonType}`;
   const saveButton = !locked && (
@@ -347,6 +353,9 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
       )}
 
       {locked && <Alert color="blue">This round’s schedule and spreads were locked at publication.</Alert>}
+      {rankChanged && (
+        <Alert color="orange">Saving this Rank lineup will require players to resubmit their Rank picks.</Alert>
+      )}
       <fieldset disabled={locked || saveMutation.isPending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <Grid gutter="lg">
           <Grid.Col span={{ base: 12, md: 4 }}>
@@ -366,6 +375,7 @@ export default function ScheduleWeekDetail({ year, seasonType, week }: Props) {
                   size="md"
                   color="green"
                   checked={metaForm.is_published}
+                  disabled={detail.meta.is_published}
                   onChange={(e) => updateMeta('is_published', e.currentTarget.checked)}
                 />
 

@@ -21,15 +21,22 @@ import { json, parsePathParams, parseJsonBody } from '../../utils/http';
 import { getPlayoffBudget, getPlayoffRoundGames } from '../results/playoff-season';
 
 const inactiveResponse = () => json(403, { error: 'Inactive players cannot submit or update picks.' });
+const changedScheduleResponse = () =>
+  json(409, { error: 'The schedule changed. Review the updated lineup and submit again.' });
 
 export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
   if (!user.isActive) return inactiveResponse();
+  if (event.body && Buffer.byteLength(event.body) > 32_768) {
+    return json(413, { error: 'Submission is too large' });
+  }
   const pathResult = parsePathParams(event, 'year', 'seasonType', 'week');
   if (!pathResult.ok) return pathResult.response;
   const { year, seasonType, week } = pathResult.params;
+  if (seasonType !== '2' && seasonType !== '3') return json(404, { error: 'Week not found' });
   const schedulesTable = Resource.SchedulesTable.name;
-  const meta = await getWeekMeta(schedulesTable, year, seasonType, week);
+  const meta = await getWeekMeta(schedulesTable, year, seasonType, week, true);
   if (!meta?.is_published) return json(404, { error: 'Week not found' });
+  if (meta.archived_scoring) return json(409, { error: 'This week has been archived and is locked.' });
 
   if (meta.submission_opens_at && Date.now() < Date.parse(meta.submission_opens_at)) {
     return json(409, { error: 'Submission window has not opened yet', opens_at: meta.submission_opens_at });
@@ -44,12 +51,15 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
   if (typeof body !== 'object' || body === null || !('kind' in body) || !('picks' in body)) {
     return json(400, { error: 'Body must include "kind" and "picks"' });
   }
+  if (Object.keys(body).some((key) => key !== 'kind' && key !== 'picks')) {
+    return json(400, { error: 'Body may contain only kind and picks' });
+  }
   if (body.kind !== 'regular' && body.kind !== 'playoff') {
     return json(400, { error: 'kind must be "regular" or "playoff"' });
   }
   if (body.kind !== meta.kind) return json(422, { error: 'Pick kind must match the scheduled week' });
 
-  const tableName = Resource.PicksTable.name;
+  const tableName = Resource.PicksAccess.name;
   const usersTable = Resource.UsersTable.name;
   if (body.kind === 'playoff') {
     const parsed = PlayOffsPicksSubmissionSchema.safeParse(body.picks);
@@ -74,9 +84,12 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
       return json(422, { error: error.message });
     }
     const item = buildPlayoffPicksItem(user.id, year, seasonType, week, parsed.data);
+    if (Date.now() >= closes + SUBMISSION_GRACE_PERIOD_MS) {
+      return json(409, { error: 'This playoff round has locked.' });
+    }
     const saved = await saveUserPicks(tableName, usersTable, item);
     if (saved === 'inactive') return inactiveResponse();
-    if (saved === 'conflict') return json(409, { error: 'Your bets could not be saved. Please try again.' });
+    if (saved !== 'saved') return json(409, { error: 'Your bets could not be saved. Please try again.' });
     return json(200, { picks: item });
   }
 
@@ -84,16 +97,17 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
   if (!parsed.success) {
     return json(422, { error: 'Invalid regular season picks', details: parsed.error.flatten() });
   }
-  const [schedule, espn, initialPicks] = await Promise.all([
-    getWeekGames(schedulesTable, year, seasonType, week),
-    getGamesByWeek(Resource.EspnGames.name, year, seasonType, week),
-    getUserWeekPicks(tableName, user.id, year, seasonType, week, true),
-  ]);
-  const games = getRegularSeasonGames(schedule, espn);
+  if (parsed.data.rankedPicks.length && parsed.data.rankLineupVersion !== meta.rank_lineup_version) {
+    return changedScheduleResponse();
+  }
+  const schedule = await getWeekGames(schedulesTable, year, seasonType, week, true);
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const existing =
-      attempt === 0 ? initialPicks : await getUserWeekPicks(tableName, user.id, year, seasonType, week, true);
+    const [espn, existing] = await Promise.all([
+      getGamesByWeek(Resource.EspnGames.name, year, seasonType, week, true),
+      getUserWeekPicks(tableName, user.id, year, seasonType, week, true),
+    ]);
+    const games = getRegularSeasonGames(schedule, espn);
     const now = Date.now();
     const update = updateRegularSeasonPicks(
       games,
@@ -113,8 +127,13 @@ export const handler = withAuth(async (event: APIGatewayProxyEventV2, user) => {
     const previousVersion = Date.parse(existing?.submitted_at ?? '');
     const version = Number.isFinite(previousVersion) ? Math.max(now, previousVersion + 1) : now;
     item.submitted_at = new Date(version).toISOString();
-    const saved = await saveUserPicks(tableName, usersTable, item, existing?.submitted_at);
+    if (Date.now() >= update.closesAt) return json(409, { error: 'The submission window has closed' });
+    const saved = await saveUserPicks(tableName, usersTable, item, existing?.submitted_at, {
+      tableName: schedulesTable,
+      version: meta.schedule_config_version,
+    });
     if (saved === 'inactive') return inactiveResponse();
+    if (saved === 'schedule-changed') return changedScheduleResponse();
     if (saved === 'saved') return json(200, { picks: item });
   }
   return json(409, { error: 'Your picks changed during submission. Please try again.' });

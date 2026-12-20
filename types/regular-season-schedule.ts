@@ -1,4 +1,4 @@
-import type { EspnGameRecord } from './espn';
+import { indexEspnGames, type EspnGameRecord } from './espn';
 import { HolidaySchema, type RegularSeasonScoringGame } from './results';
 import type { ScheduleGameRecord } from './schedules';
 import type { GameType } from './submissions';
@@ -9,8 +9,12 @@ export function getRegularGameType(game: ScheduleGameRecord): GameType | null {
   return game.include_in_file ? 'file' : null;
 }
 
+export function getRankGameIds(games: readonly Pick<ScheduleGameRecord, 'game_id' | 'include_in_rank'>[]) {
+  return new Set(games.filter((game) => game.include_in_rank).map((game) => game.game_id));
+}
+
 export function getRegularSeasonGames(schedule: readonly ScheduleGameRecord[], espnGames: readonly EspnGameRecord[]) {
-  const byId = new Map(espnGames.map((game) => [game.game_id, game]));
+  const byId = indexEspnGames(espnGames);
   return schedule.flatMap((game) => {
     const gameType = getRegularGameType(game);
     if (!gameType) return [];
